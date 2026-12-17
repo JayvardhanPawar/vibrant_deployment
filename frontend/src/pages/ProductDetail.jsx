@@ -909,6 +909,7 @@ export default function ProductDetail() {
     }, 2000);
   }
 
+  
   useEffect(() => {
     let active = true;
 
