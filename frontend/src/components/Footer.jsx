@@ -321,6 +321,31 @@ a.footer-contact-item:hover {
     transition: none !important;
   }
 }
+
+
+.footer-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+}
+
+.footer-brand-logo {
+  width: 45px;
+  height: 45px;
+  object-fit: contain;
+}
+
+.footer-brand-name {
+  font-size: 21px;
+  font-weight: 800;
+  color: #ff0000;
+  white-space: nowrap;
+}
+
+.footer-brand-name span {
+  color: #870000;
+}
 `;
 
 export default function Footer() {
@@ -372,14 +397,16 @@ export default function Footer() {
       <div className="footer-main">
         <div className="footer-col">
           <Link to="/" className="footer-brand">
-            <span className="footer-brand-icon">
-              <ShoppingBag size={24} strokeWidth={2.2} />
-            </span>
-            <span className="footer-brand-name">
-              Vibrant<span>Infotech</span>
-            </span>
-          </Link>
+  <img
+    src="/Vlogo.png"
+    alt="Vibrant Infotech"
+    className="footer-brand-logo"
+  />
 
+  <span className="footer-brand-name">
+    Vibrant<span>Infotech</span>
+  </span>
+</Link>
           <p className="footer-about">
             Your trusted source for laser, inkjet and barcode printers,
             toners &amp; cartridges, and accessories — genuine products,

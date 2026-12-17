@@ -8,13 +8,17 @@ import Products from "./pages/Products";
 import ProductDetail from "./pages/ProductDetail";
 import CartPage from "./pages/CartPage";
 import Contact from "./pages/Contact";
-
+import AdminDeliveryStaffReport from "./pages/AdminDeliveryStaffReport";
 import AdminLogin from "./pages/AdminLogin";
+import AdminOverview from "./pages/AdminOverview";
 import AdminDashboard from "./pages/AdminDashboard";
 import AdminOrders from "./pages/AdminOrders";
+import AdminReturns from "./pages/AdminReturns";
 import AdminOrderDetail from "./pages/AdminOrderDetail";
 import AdminCODCollections from "./pages/AdminCODCollections";
 import AdminDeliveryStaff from "./pages/AdminDeliveryStaff";
+import ReportsDashboard from "./pages/ReportsDashboard";
+import AdminAuditLogs from "./pages/AdminAuditLogs";
 
 import CustomerLogin from "./pages/CustomerLogin";
 import CustomerRegister from "./pages/CustomerRegister";
@@ -79,13 +83,24 @@ export default function App() {
     <Route path="/contact" element={<Contact />} />
 
     <Route path="/admin/login" element={<AdminLogin />} />
-    <Route path="/admin/dashboard" element={<Navigate to="/admin/products/add" replace />} />
+    <Route path="/admin/dashboard" element={<ProtectedRoute><AdminOverview /></ProtectedRoute>} />
     <Route path="/admin/products/add" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
     <Route path="/admin/products" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
     <Route path="/admin/orders" element={<ProtectedRoute><AdminOrders /></ProtectedRoute>} />
+    <Route path="/admin/returns" element={<ProtectedRoute><AdminReturns /></ProtectedRoute>} />
     <Route path="/admin/orders/:id" element={<ProtectedRoute><AdminOrderDetail /></ProtectedRoute>} />
     <Route path="/admin/delivery-staff" element={<ProtectedRoute><AdminDeliveryStaff /></ProtectedRoute>} />
+    <Route
+  path="/admin/delivery-staff-report"
+  element={
+    <ProtectedRoute>
+      <AdminDeliveryStaffReport />
+    </ProtectedRoute>
+  }
+/>
     <Route path="/admin/cod-collections" element={<ProtectedRoute><AdminCODCollections /></ProtectedRoute>} />
+    <Route path="/admin/reports" element={<ProtectedRoute><ReportsDashboard /></ProtectedRoute>} />
+    <Route path="/admin/audit-logs" element={<ProtectedRoute><AdminAuditLogs /></ProtectedRoute>} />
 
     <Route path="/delivery/login" element={<DeliveryLogin />} />
     <Route path="/delivery/dashboard" element={<DeliveryProtectedRoute><DeliveryDashboard /></DeliveryProtectedRoute>} />

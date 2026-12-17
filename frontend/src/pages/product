@@ -1,0 +1,113 @@
+
+{
+  "products": [
+    {
+      "name": "CWC 2500S Colour A3 Multifunction Laser Printer",
+      "category": "Printers",
+      "brand": "Canon",
+      "model": "CWC 2500S",
+      "sku": "CWC-2500S",
+      "technology": "Laser",
+      "printer_type": "Colour",
+      "paper_format": "A3",
+      "function_type": "Multifunction",
+      "mrp": 185000,
+      "price": 165000,
+      "delivery_charge": 1500,
+      "stock_quantity": 10,
+      "warranty": "1 Year",
+      "description": "Colour A3 Multifunction Laser Printer",
+      "specifications": [
+        {
+          "title": "Print Specifications",
+          "fields": [
+            {
+              "label": "Print Speed",
+              "type": "text",
+              "value": "25 ppm"
+            },
+            {
+              "label": "Monthly Duty Cycle",
+              "type": "text",
+              "value": "110000 pages"
+            }
+          ]
+        },
+        {
+          "title": "Scan Specifications",
+          "fields": [
+            {
+              "label": "Scanner Type",
+              "type": "text",
+              "value": "Flatbed + RADF"
+            }
+          ]
+        },
+        {
+          "title": "Connectivity",
+          "fields": [
+            {
+              "label": "Interface",
+              "type": "text",
+              "value": "USB, Ethernet, Dual-Band WiFi"
+            }
+          ]
+        },
+        {
+          "title": "Display",
+          "fields": [
+            {
+              "label": "Touchscreen",
+              "type": "text",
+              "value": "4.3-inch Colour Touchscreen"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Example Mono Laser Printer",
+      "category": "Printers",
+      "brand": "Pantum",
+      "model": "BM5100ADW",
+      "sku": "PANTUM-BM5100",
+      "technology": "Laser",
+      "printer_type": "Mono",
+      "paper_format": "A4",
+      "function_type": "Multifunction",
+      "mrp": 22000,
+      "price": 18500,
+      "delivery_charge": 250,
+      "stock_quantity": 25,
+      "warranty": "1 Year",
+      "description": "Monochrome multifunction laser printer",
+      "specifications": [
+        {
+          "title": "Print Specifications",
+          "fields": [
+            {
+              "label": "Print Speed",
+              "type": "text",
+              "value": "40 ppm"
+            },
+            {
+              "label": "Print Technology",
+              "type": "text",
+              "value": "Laser"
+            }
+          ]
+        },
+        {
+          "title": "Connectivity",
+          "fields": [
+            {
+              "label": "Interface",
+              "type": "text",
+              "value": "USB, Ethernet, WiFi"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

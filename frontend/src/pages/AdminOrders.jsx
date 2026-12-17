@@ -1,15 +1,21 @@
-
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../services/api";
 import Navbar from "../components/Navbar";
 
-const money = (v) =>
-  `₹${Number(v || 0).toLocaleString("en-IN", {
+const money = value =>
+  `₹${Number(value || 0).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })}`;
 
-const label = (v) => String(v || "—").replaceAll("_", " ");
+const dateTime = value =>
+  value
+    ? new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })
+    : "—";
+
+const label = value =>
+  String(value || "—").replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
 
 const STATUSES = [
   "pending_confirmation",
@@ -22,9 +28,138 @@ const STATUSES = [
   "cancelled"
 ];
 
+const IN_PROGRESS = ["confirmed", "processing", "packing", "ready_to_ship", "shipped"];
+const FINAL = ["delivered", "cancelled"];
+
+const matches = (order, value) => {
+  if (value === "all") return true;
+  if (value === "in_progress") return IN_PROGRESS.includes(order.order_status);
+  return order.order_status === value || order.shipping_status === value;
+};
+
+const css = `
+.cod{--red:#d7192d;--dark:#8f1020;--line:#f3d3d7;--ink:#321418;--muted:#8a5f65;--soft:#fff5f6;min-height:100vh;background:#fff;color:var(--ink);font:14px "DM Sans",system-ui,sans-serif}
+.cod *{box-sizing:border-box}
+.cod-wrap{max-width:1200px;margin:auto;padding:28px 22px 70px}
+
+.cod-head{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px;padding:24px 26px;border-radius:18px;background:linear-gradient(130deg,#e11d2e,#8f1020);color:#fff}
+.cod-eyebrow{font-size:11px;font-weight:800;letter-spacing:.14em}
+.cod-head h1{font-size:clamp(23px,3vw,30px);letter-spacing:-.02em;margin:5px 0 4px}
+.cod-head p{margin:0;color:#ffe8eb}
+.cod-refresh{border:0;background:#fff;border-radius:10px;padding:10px 16px;font:inherit;font-weight:800;color:var(--red);cursor:pointer}
+.cod-refresh:hover{background:var(--soft)}
+.cod-refresh:disabled{opacity:.7;cursor:wait}
+
+.cod-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.cod-stat{text-align:left;background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px 17px;font:inherit;color:inherit;cursor:pointer}
+.cod-stat:hover{border-color:var(--red)}
+.cod-stat span{display:block;color:var(--muted);font-size:12px;font-weight:700}
+.cod-stat strong{display:block;font-size:22px;margin:7px 0 2px;color:var(--red);overflow-wrap:anywhere}
+.cod-stat small{color:var(--muted)}
+.cod-stat.active{background:var(--red);border-color:var(--red)}
+.cod-stat.active span,.cod-stat.active strong,.cod-stat.active small{color:#fff}
+
+.cod-panel{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.cod-controls{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}
+.cod-tabs{display:flex;gap:3px;flex-wrap:wrap;background:var(--soft);padding:4px;border-radius:11px}
+.cod-tabs button{border:0;background:transparent;border-radius:8px;padding:8px 13px;font:inherit;font-weight:700;color:var(--muted);cursor:pointer}
+.cod-tabs button.active{background:var(--red);color:#fff}
+.cod-search{width:320px;max-width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
+.cod-search:focus,.cod-review textarea:focus{outline:2px solid rgba(215,25,45,.25);border-color:var(--red)}
+
+.cod-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1.2fr) 70px 100px 125px 16px;gap:14px;align-items:center;padding:0 18px}
+.cod-columns{min-height:36px;background:var(--soft);color:var(--dark);font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;border-bottom:1px solid var(--line)}
+.cod-item+.cod-item{border-top:1px solid var(--line)}
+.cod-summary{width:100%;min-height:54px;border:0;background:#fff;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.cod-summary:hover{background:var(--soft)}
+.cod-summary:focus-visible{outline:2px solid var(--red);outline-offset:-2px}
+.cod-item.open .cod-summary{background:var(--soft);box-shadow:inset 3px 0 0 var(--red)}
+.cod-cell{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cod-order{font-weight:800}
+.cod-muted{color:var(--muted);font-size:13px}
+.cod-method{text-transform:uppercase;font-size:12px;font-weight:700;color:var(--muted)}
+.cod-amount{text-align:right;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cod-badge{display:inline-block;font-size:12px;font-weight:800;text-transform:capitalize;border-radius:20px;padding:3px 11px;border:1px solid var(--red);background:#fff;color:var(--red)}
+.cod-badge.submitted{background:#ffe3e6;border-color:#ffe3e6;color:var(--dark)}
+.cod-badge.verified{background:var(--red);color:#fff}
+.cod-chevron{width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .15s}
+.cod-item.open .cod-chevron{transform:rotate(225deg)}
+
+.cod-details{padding:18px;background:var(--soft);border-top:1px solid var(--line)}
+.cod-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.cod-group{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 15px;min-width:0}
+.cod-group h3{margin:0 0 8px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dark)}
+.cod-group dl{margin:0}
+.cod-group dl div{display:flex;justify-content:space-between;gap:14px;padding:6px 0;border-top:1px solid var(--line)}
+.cod-group dt{color:var(--muted);font-size:12px;flex-shrink:0}
+.cod-group dd{margin:0;font-size:13px;font-weight:700;text-align:right;min-width:0;overflow-wrap:anywhere}
+.cod-note{margin-top:12px;padding:11px 14px;background:#fff;border:1px solid var(--line);border-left:3px solid var(--red);border-radius:8px;line-height:1.5;overflow-wrap:anywhere}
+.cod-note b{display:block;color:var(--dark);font-size:12px}
+.cod-review{margin-top:14px}
+.cod-review textarea{width:100%;min-height:72px;padding:11px;border:1px solid var(--line);border-radius:10px;font:inherit;resize:vertical;background:#fff}
+.cod-field-error{margin:5px 0 0;color:#a71928;font-weight:700;font-size:13px}
+.cod-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.cod-actions{display:flex;gap:9px;flex-wrap:wrap}
+.cod-btn{border:1px solid transparent;border-radius:10px;padding:10px 16px;font:inherit;font-weight:800;cursor:pointer}
+.cod-btn:disabled{opacity:.55;cursor:not-allowed}
+.cod-verify{background:var(--red);color:#fff}
+.cod-reject{background:#fff;color:var(--red);border-color:var(--red)}
+.cod-link{color:var(--red);font-weight:800;text-decoration:none;margin-left:auto}
+.cod-link:hover{text-decoration:underline}
+
+.cod-alert,.cod-success{padding:12px 15px;border-radius:12px;margin:0 0 14px;border:1px solid var(--line);background:var(--soft);color:var(--dark)}
+.cod-alert{border-color:var(--red)}
+.cod-empty{margin:0;padding:48px 18px;text-align:center;color:var(--muted)}
+
+@media(max-width:900px){
+ .cod-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .cod-row{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 100px 115px 16px;gap:10px}
+ .cod-hide-md{display:none}
+ .cod-groups{grid-template-columns:1fr}
+}
+@media(max-width:600px){
+ .cod-wrap{padding:18px 12px 50px}
+ .cod-controls,.cod-search{width:100%}
+ .cod-columns{display:none}
+ .cod-row{grid-template-columns:minmax(0,1fr) auto auto 14px;gap:9px;padding:0 13px}
+ .cod-hide-sm{display:none}
+ .cod-details{padding:12px}
+ .cod-actions,.cod-actions .cod-btn{width:100%}
+}
+.cod-orders{grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1.1fr) 70px 110px 190px 30px}
+.cod-line{min-height:58px;cursor:pointer;background:#fff}
+.cod-line:hover,.cod-item.open .cod-line{background:var(--soft)}
+.cod-item.open .cod-line{box-shadow:inset 3px 0 0 var(--red)}
+.cod-select{width:100%;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--dark);font:inherit;font-size:13px;font-weight:700;text-transform:capitalize;cursor:pointer}
+.cod-select:focus,.cod-toggle:focus-visible{outline:2px solid var(--red)}
+.cod-select:disabled{background:var(--soft);color:var(--muted);cursor:not-allowed}
+.cod-toggle{width:30px;height:30px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;cursor:pointer}
+@media(max-width:900px){.cod-orders{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 100px 170px 30px}}
+@media(max-width:600px){.cod-orders{grid-template-columns:minmax(0,1fr) auto 30px;row-gap:8px;padding:10px 13px}
+ .cod-orders>.cod-order{grid-area:1/1}.cod-orders>.cod-amount{grid-area:1/2}.cod-orders>.cod-toggle{grid-area:1/3}.cod-orders>.cod-state{grid-area:2/1/3/-1}}
+`;
+
+function DetailGroup({ title, rows }) {
+  return (
+    <div className="cod-group">
+      <h3>{title}</h3>
+      <dl>
+        {rows.map(([name, value]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value || "—"}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export default function AdminOrders() {
   const [orders, setOrders] = useState([]);
   const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -51,6 +186,12 @@ export default function AdminOrders() {
   async function updateStatus(order, status) {
     if (status === order.order_status) return;
 
+    // Delivered and cancelled lock the order, so confirm first.
+    if (FINAL.includes(status) &&
+        !window.confirm(`Mark order ${order.order_number} as ${label(status)}? This cannot be changed afterwards.`)) {
+      return;
+    }
+
     setBusy(String(order.id));
     setError("");
     setSuccess("");
@@ -60,11 +201,7 @@ export default function AdminOrders() {
         method: "PATCH",
         body: JSON.stringify({ order_status: status })
       });
-
-      setSuccess(
-        `Order ${order.order_number} updated to ${label(status)}.`
-      );
-
+      setSuccess(`Order ${order.order_number} updated to ${label(status)}.`);
       await loadOrders();
     } catch (e) {
       setError(e.message || "Unable to update order status.");
@@ -73,339 +210,194 @@ export default function AdminOrders() {
     }
   }
 
-  const shown = orders.filter((o) =>
-    filter === "all" ||
-    o.order_status === filter ||
-    o.shipping_status === filter
+  const countFor = value => orders.filter(order => matches(order, value)).length;
+
+  const needle = query.trim().toLowerCase();
+  const shown = orders.filter(
+    o =>
+      matches(o, filter) &&
+      [o.order_number, o.customer_name, o.customer_email, o.customer_mobile]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle)
   );
 
+  const cards = [
+    ["all", "Total orders"],
+    ["pending_confirmation", "Pending"],
+    ["in_progress", "In progress"],
+    ["delivered", "Delivered"]
+  ];
+
   return (
-    <div style={{ minHeight: "100vh", background: "#fff7f7" }}>
+    <div className="cod">
+      <style>{css}</style>
       <Navbar admin />
-
-      <main
-        style={{
-          maxWidth: 1180,
-          margin: "0 auto",
-          padding: "30px 18px 70px",
-          color: "#351b20"
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 16,
-            flexWrap: "wrap"
-          }}
-        >
+      <main className="cod-wrap">
+        <header className="cod-head">
           <div>
-            <h1 style={{ color: "#9f1020", marginBottom: 5 }}>
-              Order Management
-            </h1>
-
-            <p style={{ color: "#795c60", marginTop: 0 }}>
-              Review orders, update fulfilment and track product-based
-              delivery charges.
-            </p>
+            <span className="cod-eyebrow">STORE MANAGEMENT</span>
+            <h1>Order Management</h1>
+            <p>Review orders, update fulfilment and track delivery charges.</p>
           </div>
-
-          <button
-            onClick={loadOrders}
-            disabled={loading}
-            style={btnSecondary}
-          >
-            {loading ? "Refreshing…" : "Refresh orders"}
+          <button type="button" className="cod-refresh" onClick={loadOrders} disabled={loading}>
+            {loading ? "Refreshing…" : "↻ Refresh orders"}
           </button>
-        </div>
+        </header>
 
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            flexWrap: "wrap",
-            margin: "20px 0"
-          }}
-        >
-          {["all", ...STATUSES].map((v) => (
+        <section className="cod-stats" aria-label="Order summary">
+          {cards.map(([value, title]) => (
             <button
-              key={v}
-              onClick={() => setFilter(v)}
-              style={{
-                ...filterBtn,
-                background: filter === v ? "#c91f32" : "#fff",
-                color: filter === v ? "#fff" : "#8f1826"
-              }}
+              key={value}
+              type="button"
+              className={`cod-stat ${filter === value ? "active" : ""}`}
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
             >
-              {v === "all" ? "All orders" : label(v)}
+              <span>{title}</span>
+              <strong>{countFor(value)}</strong>
             </button>
           ))}
-        </div>
+        </section>
 
-        {error && (
-          <p role="alert" style={alertError}>
-            {error}
-          </p>
-        )}
+        {error && <p className="cod-alert" role="alert">{error}</p>}
+        {success && <p className="cod-success" role="status">{success}</p>}
 
-        {success && (
-          <p role="status" style={alertSuccess}>
-            {success}
-          </p>
-        )}
-
-        {loading ? (
-          <p>Loading orders…</p>
-        ) : !shown.length ? (
-          <section style={panel}>
-            No orders found for this filter.
-          </section>
-        ) : (
-          shown.map((o) => (
-            <article
-              key={o.id}
-              style={{ ...panel, marginBottom: 14 }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  flexWrap: "wrap"
-                }}
-              >
-                <div>
-                  <strong
-                    style={{ color: "#9f1020", fontSize: 17 }}
-                  >
-                    {o.order_number}
-                  </strong>
-
-                  <div style={muted}>
-                    Order #{o.id} ·{" "}
-                    {new Date(o.created_at).toLocaleString()}
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 7,
-                    flexWrap: "wrap"
-                  }}
+        <section className="cod-panel">
+          <div className="cod-controls">
+            <div className="cod-tabs" role="group" aria-label="Filter by status">
+              {["all", ...STATUSES].map(value => (
+                <button
+                  key={value}
+                  type="button"
+                  className={filter === value ? "active" : ""}
+                  aria-pressed={filter === value}
+                  onClick={() => setFilter(value)}
                 >
-                  <span style={pill}>
-                    {label(o.order_status)}
-                  </span>
+                  {label(value)} ({countFor(value)})
+                </button>
+              ))}
+            </div>
+            <input
+              type="search"
+              className="cod-search"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Search order, customer, email or mobile…"
+              aria-label="Search orders"
+            />
+          </div>
 
-                  <span style={pill}>
-                    {label(o.shipping_status)}
-                  </span>
-                </div>
+          {loading && !orders.length ? (
+            <p className="cod-empty">Loading orders…</p>
+          ) : !shown.length ? (
+            <p className="cod-empty">
+              {needle ? "No orders match your search." : "No orders found for this filter."}
+            </p>
+          ) : (
+            <>
+              <div className="cod-row cod-orders cod-columns" aria-hidden="true">
+                <span>Order</span>
+                <span className="cod-hide-sm">Customer</span>
+                <span className="cod-hide-md">Placed</span>
+                <span className="cod-hide-md">Payment</span>
+                <span className="cod-amount">Total</span>
+                <span>Order status</span>
+                <span />
               </div>
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    "repeat(auto-fit,minmax(180px,1fr))",
-                  gap: 12,
-                  margin: "16px 0"
-                }}
-              >
-                <div>
-                  <small style={muted}>Customer</small>
-                  <div>
-                    <b>
-                      {o.customer_name ||
-                        `Customer #${o.customer_id}`}
-                    </b>
-                  </div>
-                  <div style={muted}>
-                    {o.customer_email || ""}
-                  </div>
-                  <div style={muted}>
-                    {o.customer_mobile || ""}
-                  </div>
-                </div>
+              {shown.map(o => {
+                const isExpanded = expanded === o.id;
+                const isBusy = busy === String(o.id);
+                const toggle = () => setExpanded(isExpanded ? null : o.id);
+                return (
+                  <article key={o.id} className={`cod-item ${isExpanded ? "open" : ""}`}>
+                    <div className="cod-row cod-orders cod-line" onClick={toggle}>
+                      <span className="cod-cell cod-order">{o.order_number}</span>
+                      <span className="cod-cell cod-hide-sm">
+                        {o.customer_name || `Customer #${o.customer_id}`}
+                      </span>
+                      <span className="cod-cell cod-muted cod-hide-md">{dateTime(o.created_at)}</span>
+                      <span className="cod-cell cod-method cod-hide-md">{o.payment_method || "—"}</span>
+                      <span className="cod-amount">{money(o.total_amount)}</span>
+                      <span className="cod-state" onClick={e => e.stopPropagation()}>
+                        <select
+                          className="cod-select"
+                          aria-label={`Status of order ${o.order_number}`}
+                          value={o.order_status}
+                          disabled={isBusy || FINAL.includes(o.order_status)}
+                          onChange={e => updateStatus(o, e.target.value)}
+                        >
+                          {STATUSES.map(s => (
+                            <option key={s} value={s}>
+                              {isBusy && s === o.order_status ? "Updating…" : label(s)}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
+                      <button
+                        type="button"
+                        className="cod-toggle"
+                        aria-expanded={isExpanded}
+                        aria-label={`Details of order ${o.order_number}`}
+                        onClick={e => {
+                          e.stopPropagation();
+                          toggle();
+                        }}
+                      >
+                        <span className="cod-chevron" />
+                      </button>
+                    </div>
 
-                <div>
-                  <small style={muted}>Items subtotal</small>
-                  <div>
-                    <b>{money(o.subtotal)}</b>
-                  </div>
-                </div>
+                    {isExpanded && (
+                      <div className="cod-details">
+                        <div className="cod-groups">
+                          <DetailGroup
+                            title="Customer"
+                            rows={[
+                              ["Name", o.customer_name || `Customer #${o.customer_id}`],
+                              ["Email", o.customer_email],
+                              ["Mobile", o.customer_mobile]
+                            ]}
+                          />
+                          <DetailGroup
+                            title="Amount"
+                            rows={[
+                              ["Items subtotal", money(o.subtotal)],
+                              ["Delivery", money(o.shipping_charge)],
+                              ["Total", money(o.total_amount)]
+                            ]}
+                          />
+                          <DetailGroup
+                            title="Order"
+                            rows={[
+                              ["Order ID", `#${o.id}`],
+                              ["Placed", dateTime(o.created_at)],
+                              ["Shipping", label(o.shipping_status)],
+                              ["Payment method", String(o.payment_method || "").toUpperCase()],
+                              ["Payment status", label(o.payment_status)]
+                            ]}
+                          />
+                        </div>
 
-                <div>
-                  <small style={muted}>
-                    Product delivery charges
-                  </small>
-                  <div>
-                    <b>{money(o.shipping_charge)}</b>
-                  </div>
-                  <small style={muted}>
-                    Total: {money(o.total_amount)}
-                  </small>
-                </div>
+                        {o.order_status === "packing" && (
+                          <div className="cod-note">Packing has started. Customer cancellation is locked.</div>
+                        )}
 
-                <div>
-                  <small style={muted}>Payment</small>
-                  <div>
-                    <b>
-                      {String(o.payment_method || "").toUpperCase()}
-                    </b>{" "}
-                    · {label(o.payment_status)}
-                  </div>
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  gap: 9,
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  paddingTop: 12,
-                  borderTop: "1px solid #f0dadd"
-                }}
-              >
-                <label
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 700
-                  }}
-                >
-                  Order status
-
-                  <select
-                    value={o.order_status}
-                    disabled={
-                      busy === String(o.id) ||
-                      ["delivered", "cancelled"].includes(
-                        o.order_status
-                      )
-                    }
-                    onChange={(e) =>
-                      updateStatus(o, e.target.value)
-                    }
-                    style={inputStyle}
-                  >
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {label(s)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <Link
-                  to={`/admin/orders/${o.id}`}
-                  style={assignLink}
-                >
-                  View / Assign Delivery →
-                </Link>
-
-                {busy === String(o.id) && (
-                  <small style={muted}>
-                    Updating status…
-                  </small>
-                )}
-              </div>
-
-              {o.order_status === "packing" && (
-                <p style={packingNotice}>
-                  Packing has started. Customer cancellation is locked.
-                </p>
-              )}
-            </article>
-          ))
-        )}
+                        <div className="cod-footer">
+                          <Link className="cod-link" to={`/admin/orders/${o.id}`}>
+                            View / Assign Delivery →
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </>
+          )}
+        </section>
       </main>
     </div>
   );
 }
-
-const panel = {
-  background: "#fff",
-  border: "1px solid #f0cbd0",
-  borderRadius: 16,
-  padding: 20,
-  boxShadow: "0 10px 25px rgba(110,20,30,.04)"
-};
-
-const muted = {
-  color: "#795c60",
-  fontSize: 12
-};
-
-const pill = {
-  padding: "6px 10px",
-  borderRadius: 30,
-  background: "#fff0f1",
-  color: "#9f1020",
-  fontSize: 12,
-  fontWeight: 700
-};
-
-const inputStyle = {
-  display: "block",
-  marginTop: 6,
-  padding: "9px 10px",
-  border: "1px solid #e7c6ca",
-  borderRadius: 8,
-  minWidth: 170,
-  background: "#fff"
-};
-
-const btnSecondary = {
-  border: "1px solid #e7c6ca",
-  borderRadius: 9,
-  background: "#fff",
-  color: "#9f1020",
-  padding: "10px 14px",
-  fontWeight: 700,
-  cursor: "pointer"
-};
-
-const filterBtn = {
-  border: "1px solid #e7c6ca",
-  borderRadius: 20,
-  padding: "8px 12px",
-  cursor: "pointer",
-  textTransform: "capitalize"
-};
-
-const assignLink = {
-  display: "inline-flex",
-  alignItems: "center",
-  padding: "10px 14px",
-  borderRadius: 8,
-  background: "#9f1020",
-  color: "#fff",
-  textDecoration: "none",
-  fontWeight: 700,
-  fontSize: 13
-};
-
-const alertError = {
-  padding: 12,
-  background: "#fff0f1",
-  color: "#9f1020",
-  borderRadius: 9
-};
-
-const alertSuccess = {
-  padding: 12,
-  background: "#effaf3",
-  color: "#176b3a",
-  borderRadius: 9
-};
-
-const packingNotice = {
-  padding: 10,
-  background: "#fff8e8",
-  color: "#75521b",
-  borderRadius: 8,
-  marginBottom: 0
-};

@@ -50,11 +50,23 @@ export async function apiRequest(endpoint, options = {}) {
     data = { message: responseText || "Invalid server response" };
   }
 
+ 
   if (!response.ok) {
-    throw new Error(
-      data.message || `Request failed with status ${response.status}`
-    );
-  }
+  const error = new Error(
+    data.message || `Request failed with status ${response.status}`
+  );
+
+  error.status = response.status;
+  error.data = data;
+
+  console.error("API Error:", {
+    status: response.status,
+    endpoint,
+    response: data,
+  });
+
+  throw error;
+}
 
   return data;
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { apiRequest, API_URL } from "../services/api";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Plus, Trash2, LogOut, Package, ImagePlus, Pencil,
-  Eye, EyeOff, X
+  Eye, EyeOff, X, Search, ChevronLeft, ChevronRight,
+  AlertTriangle, ArrowLeft
 } from "lucide-react";
 import Navbar from "../components/Navbar";
 
@@ -17,393 +18,392 @@ const css = `
   --line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;
+  --ok: #14753f;
+  --field-h: 48px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   min-height: 100vh;
-  background: #fffafa;
+  background:
+    radial-gradient(900px 420px at 100% -80px, rgba(225, 29, 46, 0.08), transparent 70%),
+    radial-gradient(700px 360px at -10% 40%, rgba(225, 29, 46, 0.045), transparent 70%),
+    #fffafa;
   color: var(--ink);
+  font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
 }
 .adm *, .adm *::before, .adm *::after { box-sizing: border-box; }
+.adm button { font-family: inherit; }
+.adm-wrap { max-width: 1280px; margin: 0 auto; padding: 30px 24px 80px; }
 
-.adm-wrap {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 34px 24px 70px;
-}
-
-/* ---------- Header ---------- */
-.adm-head {
+/* ---------- Banner ---------- */
+.adm-banner {
+  position: relative;
+  z-index: 20;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  margin-bottom: 26px;
+  flex-wrap: wrap;
+  gap: 20px;
+  margin-bottom: 24px;
+  padding: 34px 38px;
+  border-radius: 28px;
+  color: #fff;
+  background: radial-gradient(circle at 100% 0, rgba(255,255,255,0.18), transparent 320px), linear-gradient(135deg, var(--a1) 0%, var(--a2) 55%, var(--a3) 100%);
+  box-shadow: 0 34px 60px -38px rgba(122, 11, 20, 0.85);
 }
+.adm-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.07) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: radial-gradient(ellipse at 90% 50%, #000 0%, transparent 70%);
+  -webkit-mask-image: radial-gradient(ellipse at 90% 50%, #000 0%, transparent 70%);
+  pointer-events: none;
+}
+.adm-banner > * { position: relative; z-index: 1; }
 .adm-eyebrow {
   display: inline-block;
-  padding: 5px 12px;
+  padding: 6px 14px;
   border-radius: 999px;
-  background: var(--soft);
-  border: 1px solid #f7c9ce;
-  color: var(--a2);
-  font-size: 10.5px;
+  background: rgba(255,255,255,0.16);
+  border: 1px solid rgba(255,255,255,0.42);
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: .16em;
 }
-.adm-head h1 {
-  margin: 12px 0 6px;
-  color: var(--a3);
-  font-size: clamp(26px, 3.4vw, 34px);
-  letter-spacing: -0.03em;
-}
-.adm-head p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 14px;
-}
+.adm-banner h1 { margin: 14px 0 8px; color: #fff; font-size: clamp(28px, 3.6vw, 42px); line-height: 1.08; letter-spacing: -.035em; }
+.adm-banner p { margin: 0; color: rgba(255,255,255,0.88); font-size: 16px; line-height: 1.55; }
 
+.adm-banner-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 /* ---------- Buttons ---------- */
 .adm-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 11px 18px;
-  border-radius: 11px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 12px;
   border: 1.5px solid var(--line);
   background: #fff;
   color: var(--ink);
-  font-family: inherit;
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.3s var(--ease), box-shadow 0.3s ease,
-    background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+  transition: transform .3s var(--ease), box-shadow .3s ease, background .25s ease, color .25s ease, border-color .25s ease;
 }
-.adm-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  border-color: var(--a1);
-  color: var(--a1);
-  box-shadow: 0 12px 22px -14px rgba(179, 18, 31, 0.7);
-}
-.adm-btn:active:not(:disabled) { transform: scale(0.97); }
-.adm-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.adm-btn:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--a1); color: var(--a1); box-shadow: 0 12px 22px -14px rgba(179, 18, 31, 0.7); }
+.adm-btn:active:not(:disabled) { transform: scale(.97); }
+.adm-btn:disabled { opacity: .55; cursor: not-allowed; }
 .adm-btn:focus-visible { outline: 2px solid var(--a1); outline-offset: 3px; }
-
-.adm-btn-primary {
-  border-color: transparent;
-  background: linear-gradient(135deg, var(--a1), var(--a2));
-  color: #fff;
-  box-shadow: 0 14px 24px -14px rgba(179, 18, 31, 0.9);
-}
-.adm-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--a1), var(--a2));
-  color: #fff;
-  border-color: transparent;
-  box-shadow: 0 18px 28px -14px rgba(179, 18, 31, 1);
-}
-.adm-btn-danger {
-  background: var(--soft);
-  border-color: #f7c9ce;
-  color: var(--a2);
-}
-.adm-btn-danger:hover:not(:disabled) {
-  background: var(--a1);
-  border-color: var(--a1);
-  color: #fff;
-}
-.adm-btn-sm { padding: 8px 12px; font-size: 12px; border-radius: 9px; }
-.adm-btn-block { width: 100%; padding: 14px; font-size: 14px; }
+.adm-btn-light { background: #fff; border-color: transparent; color: var(--a2); box-shadow: 0 16px 28px -16px rgba(0,0,0,.55); }
+.adm-btn-light:hover:not(:disabled) { border-color: transparent; color: var(--a2); }
+.adm-btn-ghost { background: transparent; border-color: rgba(255,255,255,.7); color: #fff; }
+.adm-btn-ghost:hover:not(:disabled) { background: #fff; color: var(--a2); border-color: #fff; }
+.adm-btn-primary { border-color: transparent; background: linear-gradient(135deg, var(--a1), var(--a2)); color: #fff; box-shadow: 0 14px 24px -14px rgba(179, 18, 31, .9); }
+.adm-btn-primary:hover:not(:disabled) { background: linear-gradient(135deg, var(--a1), var(--a2)); color: #fff; border-color: transparent; box-shadow: 0 18px 28px -14px rgba(179, 18, 31, 1); }
+.adm-btn-danger { background: var(--soft); border-color: #f7c9ce; color: var(--a2); }
+.adm-btn-danger:hover:not(:disabled) { background: var(--a1); border-color: var(--a1); color: #fff; }
+.adm-btn-sm { min-height: 40px; padding: 0 14px; font-size: 13.5px; border-radius: 10px; }
+.adm-btn-icon { width: var(--field-h); min-height: var(--field-h); padding: 0; flex: none; }
+.adm-btn-block { width: 100%; min-height: 52px; font-size: 15.5px; }
 
 /* ---------- Stats ---------- */
-.adm-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 26px;
-}
+.adm-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
 .adm-stat {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 20px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  transition: transform 0.3s var(--ease), box-shadow 0.3s ease;
-}
-.adm-stat:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 18px 32px -22px rgba(179, 18, 31, 0.6);
-}
-.adm-stat-icon {
-  width: 50px;
-  height: 50px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 14px;
-  background: linear-gradient(135deg, var(--a1), var(--a2));
-  color: #fff;
-}
-.adm-stat span {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-.adm-stat h2 {
-  margin: 3px 0 0;
-  color: var(--a3);
-  font-size: 28px;
-  letter-spacing: -0.03em;
-}
-
-/* ---------- Alerts ---------- */
-.adm-alert {
-  margin: 0 0 18px;
-  padding: 13px 16px;
-  border-radius: 12px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.adm-alert.error { background: #fff0f1; border: 1px solid #f7c9ce; color: var(--a2); }
-.adm-alert.success { background: #effaf3; border: 1px solid #bfe8cf; color: #14753f; }
-
-/* ---------- Form ---------- */
-.adm-card {
+  padding: 22px 22px 22px 26px;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 20px;
-  padding: 28px;
-  box-shadow: 0 24px 40px -34px rgba(122, 11, 20, 0.5);
+  transition: transform .3s var(--ease), box-shadow .3s ease, border-color .25s ease;
+  animation: adm-in .7s var(--ease) both;
 }
-.adm-card-title {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  margin: 0 0 24px;
-  color: var(--a3);
-  font-size: 20px;
-  letter-spacing: -0.02em;
+.adm-stat::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: linear-gradient(180deg, var(--a1), var(--a3)); }
+.adm-stat:nth-child(2) { animation-delay: .06s; } .adm-stat:nth-child(3) { animation-delay: .12s; } .adm-stat:nth-child(4) { animation-delay: .18s; }
+.adm-stat:hover { transform: translateY(-4px); border-color: #eba5ab; box-shadow: 0 26px 40px -30px rgba(179, 18, 31, .75); }
+.adm-stat-icon { width: 54px; height: 54px; flex-shrink: 0; display: grid; place-items: center; border-radius: 16px; background: linear-gradient(135deg, var(--a1), var(--a2)); color: #fff; box-shadow: 0 14px 22px -12px rgba(179, 18, 31, .8); }
+.adm-stat span { display: block; color: var(--muted); font-size: 13.5px; font-weight: 700; }
+.adm-stat h2 { margin: 3px 0 0; color: var(--a3); font-size: 32px; line-height: 1.1; letter-spacing: -.03em; }
+
+/* ---------- Alerts ---------- */
+.adm-alert { margin: 0 0 18px; padding: 14px 18px; border-radius: 14px; font-size: 14.5px; font-weight: 600; line-height: 1.45; }
+.adm-alert.error { background: #fff0f1; border: 1px solid #f7c9ce; color: var(--a2); }
+.adm-alert.success { background: #effaf3; border: 1px solid #bfe8cf; color: var(--ok); }
+
+/* ---------- Form page layout ---------- */
+.adm-pagehead { display: flex; align-items: center; gap: 14px; margin: 0 0 22px; }
+.adm-pagehead svg { flex: none; padding: 10px; width: 46px; height: 46px; border-radius: 14px; background: var(--soft); color: var(--a1); }
+.adm-pagehead h2 { margin: 0; color: var(--a3); font-size: 24px; letter-spacing: -.02em; }
+.adm-pagehead p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+
+.adm-form {
+  counter-reset: sec;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 24px;
+  align-items: start;
 }
-.adm-card-title svg {
-  padding: 8px;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  background: var(--soft);
-  color: var(--a1);
-}
+.adm-main { min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.adm-aside { min-width: 0; position: sticky; top: 132px; display: flex; flex-direction: column; gap: 20px; }
 
 .adm-sec {
-  padding: 22px 0;
-  border-top: 1px dashed var(--line);
+  padding: 26px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  box-shadow: 0 26px 44px -38px rgba(122, 11, 20, .55);
+  animation: adm-in .6s var(--ease) both;
 }
-.adm-sec:first-of-type { padding-top: 0; border-top: 0; }
-.adm-sec h3 {
+.adm-sec-head { display: flex; align-items: flex-start; gap: 14px; margin: 0 0 22px; padding-bottom: 18px; border-bottom: 1px dashed var(--line); }
+.adm-sec-head h3 {
+  counter-increment: sec;
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 0 0 16px;
-  color: var(--a2);
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  gap: 12px;
+  margin: 0;
+  color: var(--a3);
+  font-size: 17.5px;
+  line-height: 1.3;
+  letter-spacing: -.01em;
 }
-.adm-sec h3::before {
-  content: "";
-  width: 4px;
-  height: 16px;
-  border-radius: 4px;
-  background: var(--a1);
-}
-.adm-grid {
+.adm-sec-head h3::before {
+  content: counter(sec);
+  flex: none;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 20px;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--a1), var(--a2));
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: 0 10px 16px -10px rgba(179, 18, 31, .9);
 }
+.adm-sec-sub { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+
+.adm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 22px; align-items: start; }
 .adm-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.fld { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.fld { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .fld.full { grid-column: 1 / -1; }
-.fld label {
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 700;
-}
-.adm input:not([type="file"]),
-.adm select,
-.adm textarea {
+.fld label { color: var(--ink); font-size: 13.5px; font-weight: 700; letter-spacing: .01em; }
+.adm input:not([type="file"]), .adm select, .adm textarea {
   width: 100%;
   min-width: 0;
-  padding: 12px 14px;
+  height: var(--field-h);
+  padding: 0 15px;
   border: 1.5px solid var(--line);
-  border-radius: 11px;
+  border-radius: 13px;
   background: #fffafa;
   color: var(--ink);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 15px;
   outline: 0;
-  transition: border-color 0.25s ease, box-shadow 0.3s ease, background 0.25s ease;
+  transition: border-color .25s ease, box-shadow .3s ease, background .25s ease;
+}
+.adm select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 42px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b3121f' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 16px;
 }
 .adm input::placeholder, .adm textarea::placeholder { color: #b48a8f; }
-.adm input:hover:not([type="file"]), .adm select:hover, .adm textarea:hover {
-  border-color: #eba5ab;
-}
-.adm input:focus:not([type="file"]), .adm select:focus, .adm textarea:focus {
-  border-color: var(--a1);
-  background: #fff;
-  box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.12);
-}
-.adm textarea { resize: vertical; line-height: 1.6; }
-.adm textarea.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
-.adm small, .adm .adm-hint {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.adm-code {
-  margin: 0;
-  padding: 14px 16px;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  border-radius: 12px;
-  background: var(--a3);
-  color: #ffd9dd;
-  font-size: 12px;
-  line-height: 1.6;
-}
+.adm input:hover:not([type="file"]), .adm select:hover, .adm textarea:hover { border-color: #eba5ab; }
+.adm input:focus:not([type="file"]), .adm select:focus, .adm textarea:focus { border-color: var(--a1); background-color: #fff; box-shadow: 0 0 0 4px rgba(225, 29, 46, .12); }
+.adm textarea { height: auto; padding: 13px 15px; resize: vertical; line-height: 1.6; min-height: 130px; }
+.adm small, .adm .adm-hint { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.adm-hint { display: flex; gap: 8px; align-items: flex-start; margin: 16px 0 0; padding: 11px 14px; border-radius: 12px; background: #fff6f6; border: 1px solid #f7e1e3; }
 
-/* upload */
+/* ---------- Specifications builder ---------- */
+.adm-spec-section {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fffafa;
+}
+.adm-spec-list { display: flex; flex-direction: column; gap: 14px; }
+.adm-spec-head { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; margin-bottom: 4px; border-bottom: 1px dashed var(--line); }
+.adm-spec-head input { flex: 1; font-weight: 800; color: var(--a3); }
+.adm-spec-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--field-h); gap: 10px; align-items: center; margin-top: 10px; }
+.adm-spec-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.adm-add-section { align-self: flex-start; }
+
+/* ---------- Image upload ---------- */
 .upload-box {
-  min-height: 170px;
+  min-height: 230px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 16px;
+  padding: 18px;
   border: 2px dashed #eba5ab;
-  border-radius: 16px;
+  border-radius: 18px;
   background: #fff6f6;
   color: var(--a1);
   text-align: center;
   cursor: pointer;
-  transition: background 0.25s ease, border-color 0.25s ease, transform 0.3s var(--ease);
+  transition: background .25s ease, border-color .25s ease, transform .3s var(--ease);
 }
 .upload-box:hover { background: var(--soft); border-color: var(--a1); transform: translateY(-2px); }
-.upload-box span { font-weight: 700; font-size: 14px; }
-.upload-box img { max-width: 100%; max-height: 220px; object-fit: contain; border-radius: 10px; }
+.upload-box .up-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; background: #fff; box-shadow: 0 14px 24px -16px rgba(179, 18, 31, .8); }
+.upload-box span { font-weight: 700; font-size: 15.5px; }
+.upload-box img { max-width: 100%; max-height: 280px; object-fit: contain; border-radius: 12px; }
+.adm-replace { margin-top: 12px; width: 100%; }
 
-.adm-form-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 8px;
-  padding-top: 22px;
-  border-top: 1px dashed var(--line);
-}
-.adm-form-actions .adm-btn-primary { flex: 1 1 220px; }
+/* ---------- Save card ---------- */
+.adm-save { padding: 22px; background: #fff; border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 26px 44px -34px rgba(122, 11, 20, .65); }
+.adm-save .adm-alert { margin-bottom: 14px; }
+.adm-form-actions { display: flex; flex-direction: column; gap: 12px; }
+.adm-save-note { margin: 14px 0 0; text-align: center; color: var(--muted); font-size: 13px; }
 
-/* ---------- Product list ---------- */
-.adm-list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 18px;
-}
-.adm-list-head h2 {
-  margin: 0;
-  color: var(--a3);
-  font-size: 20px;
-  letter-spacing: -0.02em;
-}
-.adm-empty {
-  padding: 50px 20px;
-  text-align: center;
-  background: #fff;
-  border: 1.5px dashed var(--line);
-  border-radius: 16px;
-  color: var(--muted);
-}
-.adm-row {
-  display: grid;
-  grid-template-columns: 92px minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 20px;
-  margin-bottom: 14px;
-  padding: 16px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  transition: transform 0.3s var(--ease), box-shadow 0.3s ease, border-color 0.25s ease;
-}
-.adm-row:hover {
-  transform: translateY(-2px);
-  border-color: #eba5ab;
-  box-shadow: 0 20px 34px -26px rgba(179, 18, 31, 0.7);
-}
-.adm-thumb {
-  width: 92px;
-  height: 92px;
-  object-fit: contain;
-  padding: 6px;
-  border-radius: 12px;
-  background: #fff6f6;
-  border: 1px solid #f7e1e3;
-}
-.adm-info { min-width: 0; display: flex; flex-direction: column; gap: 9px; }
-.adm-name {
-  color: var(--ink);
-  font-size: 15px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.adm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.adm-chip {
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: #fff6f6;
-  border: 1px solid #f7e1e3;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-.adm-chip.low { background: var(--soft); border-color: #f7c9ce; color: var(--a2); }
-.adm-price { text-align: right; white-space: nowrap; }
-.adm-price strong { display: block; color: var(--a1); font-size: 19px; letter-spacing: -0.02em; }
-.adm-price s { color: #b48a8f; font-size: 12px; }
-.adm-price small { display: block; margin-top: 3px; }
-.adm-badge {
+/* ---------- Product list: toolbar ---------- */
+.adm-toolbar { display: grid; gap: 16px; margin-bottom: 20px; padding: 20px; background: #fff; border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 22px 36px -32px rgba(122, 11, 20, .6); }
+.adm-toolbar-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.adm-search { flex: 1 1 320px; display: flex; align-items: center; gap: 10px; height: var(--field-h); padding: 0 15px; border: 1.5px solid var(--line); border-radius: 13px; background: #fffafa; color: var(--a1); transition: border-color .25s ease, box-shadow .3s ease; }
+.adm-search:focus-within { border-color: var(--a1); background: #fff; box-shadow: 0 0 0 4px rgba(225, 29, 46, .12); }
+.adm .adm-search input { border: 0 !important; background: transparent !important; box-shadow: none !important; padding: 0; height: 100%; }
+.adm-select { flex: 0 1 220px; }
+.adm-chipbar { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 16px; border-top: 1px dashed var(--line); }
+.adm-chipbar button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 4px 10px;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border: 1.5px solid var(--line);
   border-radius: 999px;
-  font-size: 11px;
-  font-weight: 800;
+  background: #fff;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .25s ease, color .25s ease, border-color .25s ease, transform .3s var(--ease);
 }
-.adm-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.adm-badge.on { background: #effaf3; color: #14753f; }
+.adm-chipbar button em { padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--a2); font-size: 12px; font-style: normal; font-weight: 800; }
+.adm-chipbar button:hover { border-color: var(--a1); color: var(--a1); transform: translateY(-2px); }
+.adm-chipbar button.active { background: linear-gradient(135deg, var(--a1), var(--a2)); border-color: transparent; color: #fff; box-shadow: 0 12px 20px -14px rgba(179, 18, 31, .9); }
+.adm-chipbar button.active em { background: rgba(255,255,255,.25); color: #fff; }
+.adm-result-line { margin: 0 0 14px; color: var(--muted); font-size: 14.5px; font-weight: 600; }
+.adm-result-line strong { color: var(--ink); }
+
+.adm-empty { padding: 56px 20px; text-align: center; background: #fff; border: 1.5px dashed var(--line); border-radius: 20px; color: var(--muted); font-size: 16px; }
+.adm-empty .adm-btn { margin-top: 16px; }
+
+/* ---------- Product cards ---------- */
+.adm-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 22px; }
+.adm-pcard {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  transition: transform .3s var(--ease), box-shadow .3s ease, border-color .25s ease;
+  animation: adm-in .6s var(--ease) both;
+}
+.adm-pcard:hover { transform: translateY(-5px); border-color: #eba5ab; box-shadow: 0 32px 46px -32px rgba(179, 18, 31, .75); }
+.adm-pimg { position: relative; display: grid; place-items: center; height: 220px; padding: 22px; background: linear-gradient(180deg, #fff6f6, #fff); border-bottom: 1px solid #f7e1e3; overflow: hidden; }
+.adm-pimg img { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform .5s var(--ease); }
+.adm-pcard:hover .adm-pimg img { transform: scale(1.06); }
+.adm-badge { position: absolute; top: 12px; left: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 800; box-shadow: 0 8px 14px -10px rgba(0,0,0,.4); }
+.adm-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.adm-badge.on { background: #effaf3; color: var(--ok); }
 .adm-badge.off { background: #f4f1f1; color: #8a7a7c; }
-.adm-actions { display: flex; flex-direction: column; gap: 8px; min-width: 124px; }
-.adm-actions .adm-btn { justify-content: flex-start; }
+.adm-off { position: absolute; top: 12px; right: 12px; padding: 5px 11px; border-radius: 999px; background: var(--a1); color: #fff; font-size: 12.5px; font-weight: 800; box-shadow: 0 10px 16px -10px rgba(179, 18, 31, .9); }
+.adm-pbody { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 18px 18px 16px; }
+.adm-cat { color: var(--a1); font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
+.adm-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.8em; margin-top: -6px; color: var(--ink); font-size: 16.5px; line-height: 1.4; letter-spacing: -.01em; }
+.adm-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.adm-chip { padding: 5px 11px; border-radius: 999px; background: #fff6f6; border: 1px solid #f7e1e3; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.adm-chip.low { background: #fff8e8; border-color: #f3dfae; color: #8a5b00; }
+.adm-chip.out { background: var(--soft); border-color: #f7c9ce; color: var(--a2); }
+.adm-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-top: auto; padding-top: 14px; border-top: 1px dashed var(--line); }
+.adm-price strong { color: var(--a1); font-size: 25px; letter-spacing: -.03em; }
+.adm-price s { color: #b48a8f; font-size: 14px; }
+.adm-price small { flex-basis: 100%; }
+.adm-actions { display: grid; grid-template-columns: 1fr 1.3fr 44px; gap: 9px; padding: 0 18px 18px; }
+.adm-actions .adm-btn { width: 100%; padding: 0 10px; }
+.adm-actions .adm-btn-danger { padding: 0; }
+
+.adm-pager { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-top: 26px; padding: 14px 18px; background: #fff; border: 1px solid var(--line); border-radius: 18px; color: var(--muted); font-size: 14.5px; font-weight: 600; }
+.adm-pager-controls { display: flex; align-items: center; gap: 10px; }
+.adm-pager-controls strong { min-width: 60px; color: var(--ink); text-align: center; }
+.adm-pager-controls select { width: auto; height: 42px; padding: 0 36px 0 12px; }
+.adm-pager-controls button { display: grid; place-items: center; width: 42px; height: 42px; border: 1.5px solid var(--line); border-radius: 11px; background: #fff; color: var(--a2); cursor: pointer; transition: background .25s ease, color .25s ease, border-color .25s ease; }
+.adm-pager-controls button:hover:not(:disabled) { background: var(--a1); border-color: var(--a1); color: #fff; }
+.adm-pager-controls button:disabled { opacity: .4; cursor: not-allowed; }
+
+@keyframes adm-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 
 /* ---------- Responsive ---------- */
-@media (max-width: 900px) {
-  .adm-row { grid-template-columns: 80px minmax(0, 1fr); }
-  .adm-thumb { width: 80px; height: 80px; }
-  .adm-price { grid-column: 2; text-align: left; }
-  .adm-actions { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; }
-  .adm-actions .adm-btn { flex: 1 1 auto; justify-content: center; }
+@media (max-width: 1100px) {
+  .adm-form { grid-template-columns: 1fr; }
+  .adm-aside { position: static; }
+}
+@media (max-width: 1000px) {
+  .adm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
-  .adm-wrap { padding: 24px 15px 56px; }
-  .adm-head { flex-direction: column; align-items: flex-start; }
-  .adm-stats { grid-template-columns: 1fr; }
-  .adm-card { padding: 20px 16px; border-radius: 16px; }
+  .adm-wrap { padding: 18px 14px 64px; }
+  .adm-banner { padding: 24px 20px; border-radius: 20px; }
+  .adm-banner-actions, .adm-banner-actions .adm-btn { width: 100%; }
+  .adm-sec { padding: 20px 16px; border-radius: 18px; }
   .adm-grid, .adm-grid.three { grid-template-columns: 1fr; }
+  .adm-toolbar { padding: 16px; }
+  .adm-select { flex: 1 1 100%; }
+  .adm-products { grid-template-columns: 1fr; }
+  .adm-pager { justify-content: center; }
+  .adm-spec-row { grid-template-columns: minmax(0, 1fr) var(--field-h); }
+  .adm-spec-row input:nth-child(2) { grid-column: 1; }
+  .adm-spec-row .adm-btn-icon { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; height: auto; }
+  .adm-spec-head { align-items: stretch; }
+}
+/* ---------- Layout fixes ---------- */
+.adm-btn svg { flex: none; }
+.adm .fld label, .adm .fld input, .adm .fld select, .adm .fld textarea { margin: 0; }
+.adm-aside .adm-sec-head h3 { counter-increment: none; }
+.adm-aside .adm-sec-head h3::before { content: none; }
+.adm-products { grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); }
+.adm-stat > div:last-child { min-width: 0; }
+@media (min-width: 1101px) {
+  .adm-aside { max-height: calc(100vh - 150px); overflow-y: auto; }
+}
+@media (max-width: 720px) {
+  .adm input:not([type="file"]), .adm select, .adm textarea { font-size: 16px; }
+  .adm-banner-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .adm-banner-actions .adm-btn { padding: 0 10px; }
+  .adm-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .adm-stat { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 14px 14px 18px; }
+  .adm-stat-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .adm-stat-icon svg { width: 20px; height: 20px; }
+  .adm-stat h2 { font-size: 26px; }
+  .adm-chipbar { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .adm-chipbar button { flex: none; }
+  .adm-spec-section { padding: 12px; }
+  .adm-spec-head { flex-direction: column; }
+  .adm-spec-head input { flex: none; }
+  .adm-add-section, .adm-spec-actions .adm-btn { width: 100%; }
+}
+@media (max-width: 380px) {
+  .adm-actions { grid-template-columns: 1fr 1fr; }
+  .adm-actions .adm-btn-danger { grid-column: 1 / -1; }
+  .adm-banner-actions .adm-btn { font-size: 13px; gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .adm *, .adm *::before, .adm *::after { transition: none !important; animation: none !important; }
@@ -424,11 +424,17 @@ const initialForm = {
   mrp: "",
   price: "",
   delivery_charge: "0",
+  refund_enabled: "1",
+  replacement_enabled: "0",
+  refund_days: "7",
+  replacement_days: "7",
   stock_quantity: "0",
   warranty: "",
   description: "",
   specifications: "[]"
 };
+
+const KNOWN_BRANDS = ["Canon", "HP", "Epson", "Brother", "Ricoh", "Kyocera", "Xerox", "Pantum", "Zebra", "TSC"];
 
 function getSpecValue(product, label) {
   const sections = product.specifications?.sections || [];
@@ -441,6 +447,27 @@ function getSpecValue(product, label) {
   return "";
 }
 
+function readSpecificationSections(specifications) {
+  let data = specifications;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { data = []; }
+  }
+  const sections = Array.isArray(data) ? data : data?.sections || [];
+  if (!Array.isArray(sections) || sections.length === 0) {
+    return [{ title: "General", fields: [{ label: "", type: "text", value: "" }] }];
+  }
+  return sections.map((section) => ({
+    title: section.title || "General",
+    fields: Array.isArray(section.fields) && section.fields.length
+      ? section.fields.map((field) => ({
+          label: field.label || "",
+          type: field.type || "text",
+          value: field.value == null ? "" : String(field.value),
+        }))
+      : [{ label: "", type: "text", value: "" }],
+  }));
+}
+
 export default function AdminDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -448,6 +475,7 @@ export default function AdminDashboard() {
   const isProductsPage = location.pathname === "/admin/products";
   const [products, setProducts] = useState([]);
   const [form, setForm] = useState(initialForm);
+  const [specSections, setSpecSections] = useState([{ title: "General", fields: [{ label: "", type: "text", value: "" }] }]);
   const [editingId, setEditingId] = useState(null);
   const [image, setImage] = useState(null);
   const [preview, setPreview] = useState("");
@@ -456,6 +484,7 @@ export default function AdminDashboard() {
   const [busyProductId, setBusyProductId] = useState(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
 
   async function loadProducts() {
     try {
@@ -473,6 +502,10 @@ export default function AdminDashboard() {
     loadProducts();
   }, []);
 
+
+
+
+
   useEffect(() => {
     return () => {
       if (preview.startsWith("blob:")) URL.revokeObjectURL(preview);
@@ -482,6 +515,52 @@ export default function AdminDashboard() {
   function handleChange(e) {
     const { name, value } = e.target;
     setForm((current) => ({ ...current, [name]: value }));
+  }
+
+
+  function updateSpecSection(sectionIndex, changes) {
+    setSpecSections((current) => current.map((section, index) =>
+      index === sectionIndex ? { ...section, ...changes } : section
+    ));
+  }
+
+  function updateSpecField(sectionIndex, fieldIndex, key, value) {
+    setSpecSections((current) => current.map((section, index) => {
+      if (index !== sectionIndex) return section;
+      return {
+        ...section,
+        fields: section.fields.map((field, rowIndex) =>
+          rowIndex === fieldIndex ? { ...field, [key]: value } : field
+        ),
+      };
+    }));
+  }
+
+  function addSpecSection() {
+    setSpecSections((current) => [
+      ...current,
+      { title: `Section ${current.length + 1}`, fields: [{ label: "", type: "text", value: "" }] },
+    ]);
+  }
+
+  function removeSpecSection(sectionIndex) {
+    setSpecSections((current) => current.filter((_, index) => index !== sectionIndex));
+  }
+
+  function addSpecField(sectionIndex) {
+    setSpecSections((current) => current.map((section, index) =>
+      index === sectionIndex
+        ? { ...section, fields: [...section.fields, { label: "", type: "text", value: "" }] }
+        : section
+    ));
+  }
+
+  function removeSpecField(sectionIndex, fieldIndex) {
+    setSpecSections((current) => current.map((section, index) => {
+      if (index !== sectionIndex) return section;
+      const fields = section.fields.filter((_, rowIndex) => rowIndex !== fieldIndex);
+      return { ...section, fields: fields.length ? fields : [{ label: "", type: "text", value: "" }] };
+    }));
   }
 
   function handleImage(e) {
@@ -507,6 +586,7 @@ export default function AdminDashboard() {
   function resetForm() {
     setEditingId(null);
     setForm(initialForm);
+    setSpecSections([{ title: "General", fields: [{ label: "", type: "text", value: "" }] }]);
     setImage(null);
     setPreview("");
     const imageInput = document.getElementById("product-image");
@@ -519,8 +599,8 @@ export default function AdminDashboard() {
     setForm({
       name: product.name || "",
       category: product.category || "",
-      brand: ["Canon", "HP", "Epson", "Brother", "Ricoh", "Kyocera", "Xerox", "Pantum", "Zebra", "TSC"].includes(product.brand) ? product.brand : (product.brand ? "Other" : ""),
-      brand_custom: product.brand && !["Canon", "HP", "Epson", "Brother", "Ricoh", "Kyocera", "Xerox", "Pantum", "Zebra", "TSC"].includes(product.brand) ? product.brand : "",
+      brand: KNOWN_BRANDS.includes(product.brand) ? product.brand : (product.brand ? "Other" : ""),
+      brand_custom: product.brand && !KNOWN_BRANDS.includes(product.brand) ? product.brand : "",
       model: product.model || "",
       technology: getSpecValue(product, "Technology") || "",
       printer_type: getSpecValue(product, "Printer Type") || "",
@@ -530,6 +610,10 @@ export default function AdminDashboard() {
       mrp: product.mrp ?? "",
       price: product.price ?? "",
       delivery_charge: product.delivery_charge ?? "0",
+      refund_enabled: String(product.refund_enabled ?? 1),
+      replacement_enabled: String(product.replacement_enabled ?? 0),
+      refund_days: String(product.refund_days ?? 7),
+      replacement_days: String(product.replacement_days ?? 7),
       stock_quantity: product.stock_quantity ?? "0",
       warranty: product.warranty || "",
       description: product.description || "",
@@ -539,6 +623,7 @@ export default function AdminDashboard() {
         2
       )
     });
+    setSpecSections(readSpecificationSections(product.specifications));
     setImage(null);
     setPreview(`${API_URL}/admin/products/${product.id}/image`);
     setError("");
@@ -583,16 +668,18 @@ export default function AdminDashboard() {
       return;
     }
 
-    let parsedSpecifications;
-    try {
-      parsedSpecifications = JSON.parse(form.specifications || "[]");
-      if (!Array.isArray(parsedSpecifications)) {
-        throw new Error("Specifications must be a JSON array.");
-      }
-    } catch {
-      setError("Invalid specifications JSON. Please check the format.");
-      return;
-    }
+    const parsedSpecifications = specSections
+      .map((section) => ({
+        title: String(section.title || "").trim(),
+        fields: (section.fields || [])
+          .map((field) => ({
+            label: String(field.label || "").trim(),
+            type: "text",
+            value: String(field.value || "").trim(),
+          }))
+          .filter((field) => field.label && field.value),
+      }))
+      .filter((section) => section.title && section.fields.length);
 
     try {
       setLoading(true);
@@ -632,6 +719,12 @@ export default function AdminDashboard() {
             value,
           })),
         });
+      }
+
+      // Prevent accidentally overwriting product specifications with an empty array.
+      if (!cleanedSpecifications.length) {
+        setError("Please add at least one technical specification before saving.");
+        return;
       }
 
       const formData = new FormData();
@@ -724,350 +817,627 @@ export default function AdminDashboard() {
 
   const publishedCount = products.filter((p) => Number(p.is_published) === 1).length;
 
+  /* ---------- UI-only: search / filter / sort / pagination for the product list ---------- */
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [sortBy, setSortBy] = useState("default");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(12);
+
+  const stockOf = (p) => Number(p.stock_quantity ?? 0);
+  const lowCount = products.filter((p) => stockOf(p) > 0 && stockOf(p) <= 5).length;
+  const outCount = products.filter((p) => stockOf(p) <= 0).length;
+
+  const categories = useMemo(
+    () => [...new Set(products.map((p) => p.category).filter(Boolean))].sort(),
+    [products]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const list = products.filter((p) => {
+      if (needle) {
+        const text = [p.name, p.brand, p.model, p.sku, p.category].join(" ").toLowerCase();
+        if (!text.includes(needle)) return false;
+      }
+      if (categoryFilter && p.category !== categoryFilter) return false;
+      if (statusFilter === "published" && Number(p.is_published) !== 1) return false;
+      if (statusFilter === "unpublished" && Number(p.is_published) === 1) return false;
+      if (statusFilter === "low" && !(stockOf(p) > 0 && stockOf(p) <= 5)) return false;
+      if (statusFilter === "out" && stockOf(p) > 0) return false;
+      return true;
+    });
+
+    const sorters = {
+      name: (a, b) => String(a.name || "").localeCompare(String(b.name || "")),
+      price_asc: (a, b) => Number(a.price || 0) - Number(b.price || 0),
+      price_desc: (a, b) => Number(b.price || 0) - Number(a.price || 0),
+      stock_asc: (a, b) => stockOf(a) - stockOf(b)
+    };
+    return sorters[sortBy] ? [...list].sort(sorters[sortBy]) : list;
+  }, [products, query, statusFilter, categoryFilter, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * pageSize;
+  const visibleProducts = filteredProducts.slice(pageStart, pageStart + pageSize);
+  const filtersActive = Boolean(query.trim() || categoryFilter || statusFilter !== "all");
+
+  function clearFilters() {
+    setQuery("");
+    setCategoryFilter("");
+    setStatusFilter("all");
+    setSortBy("default");
+    setPage(1);
+  }
+
   return (
     <div className="adm">
       <style>{css}</style>
       <Navbar admin />
 
       <main className="adm-wrap">
-        <div className="adm-head">
+        <header className="adm-banner">
           <div>
             <span className="adm-eyebrow">STORE MANAGEMENT</span>
             <h1>{isAddPage ? (editingId ? "Edit Product" : "Add Product") : "All Products"}</h1>
             <p>{isAddPage ? "Add or update product information." : "Manage your product catalogue, stock and storefront visibility."}</p>
           </div>
-          <button className="adm-btn" onClick={logout}>
-            <LogOut size={17} /> Logout
-          </button>
-        </div>
+          <div className="adm-banner-actions">
+            {isAddPage ? (
+              <button type="button" className="adm-btn adm-btn-light" onClick={() => navigate("/admin/products")}>
+                <ArrowLeft size={17} /> All products
+              </button>
+            ) : (
+              <button type="button" className="adm-btn adm-btn-light" onClick={() => navigate("/admin/products/add")}>
+                <Plus size={17} /> Add product
+              </button>
+            )}
+            <button className="adm-btn adm-btn-ghost" onClick={logout}>
+              <LogOut size={17} /> Logout
+            </button>
+          </div>
+        </header>
 
         <div className="adm-stats">
           <div className="adm-stat">
-            <div className="adm-stat-icon"><Package size={24} /></div>
-            <div>
-              <span>Total Products</span>
-              <h2>{products.length}</h2>
-            </div>
+            <div className="adm-stat-icon"><Package size={26} /></div>
+            <div><span>Total Products</span><h2>{products.length}</h2></div>
           </div>
           <div className="adm-stat">
-            <div className="adm-stat-icon"><Eye size={24} /></div>
-            <div>
-              <span>Published</span>
-              <h2>{publishedCount}</h2>
-            </div>
+            <div className="adm-stat-icon"><Eye size={26} /></div>
+            <div><span>Published</span><h2>{publishedCount}</h2></div>
           </div>
           <div className="adm-stat">
-            <div className="adm-stat-icon"><EyeOff size={24} /></div>
-            <div>
-              <span>Unpublished</span>
-              <h2>{products.length - publishedCount}</h2>
-            </div>
+            <div className="adm-stat-icon"><EyeOff size={26} /></div>
+            <div><span>Unpublished</span><h2>{products.length - publishedCount}</h2></div>
+          </div>
+          <div className="adm-stat">
+            <div className="adm-stat-icon"><AlertTriangle size={26} /></div>
+            <div><span>Low / out of stock</span><h2>{lowCount + outCount}</h2></div>
           </div>
         </div>
 
-        {/* Messages for the products list page (the form shows its own near the save button) */}
+        {/* Messages for the products list page (the form shows its own in the save card) */}
         {!isAddPage && error && <p className="adm-alert error">{error}</p>}
         {!isAddPage && success && <p className="adm-alert success">{success}</p>}
 
         {isAddPage && (
-          <section className="adm-card" id="product-form">
-            <h2 className="adm-card-title">
-              {editingId ? <Pencil size={21} /> : <Plus size={21} />}
-              {editingId ? "Edit Product" : "Add New Product"}
-            </h2>
+          <section id="product-form">
+            <div className="adm-pagehead">
+              {editingId ? <Pencil size={22} /> : <Plus size={22} />}
+              <div>
+                <h2>{editingId ? "Edit Product" : "Add New Product"}</h2>
+                <p>Fill in the sections below, add an image, then save.</p>
+              </div>
+            </div>
 
-            <form onSubmit={handleSubmit}>
-              <div className="adm-sec">
-                <h3>Basic Information</h3>
-                <div className="adm-grid">
-                  <div className="fld full">
-                    <label>Product Name *</label>
-                    <input name="name" value={form.name} onChange={handleChange}
-                      placeholder="e.g. Colour A3 Multifunction Laser Printer" required />
-                  </div>
-
-                  <div className="fld">
-                    <label>Category *</label>
-                    <select name="category" value={form.category} onChange={handleChange} required>
-                      <option value="">Select category</option>
-                      <option value="Printers">Printers</option>
-                      <option value="Toner Cartridges">Toner Cartridges</option>
-                      <option value="Ink Cartridges">Ink Cartridges</option>
-                      <option value="Drum Units">Drum Units</option>
-                      <option value="Printer Parts">Printer Parts</option>
-                      <option value="Printer Accessories">Printer Accessories</option>
-                      <option value="Labels & Ribbons">Labels &amp; Ribbons</option>
-                    </select>
-                  </div>
-
-                  <div className="fld">
-                    <label>Brand *</label>
-                    <select name="brand" value={form.brand} onChange={handleChange} required>
-                      <option value="">Select brand</option>
-                      {["Canon", "HP", "Epson", "Brother", "Ricoh", "Kyocera", "Xerox", "Pantum", "Zebra", "TSC"].map((brand) => (
-                        <option key={brand} value={brand}>{brand}</option>
-                      ))}
-                      <option value="Other">Other / Custom brand</option>
-                    </select>
-                  </div>
-
-                  {form.brand === "Other" && (
-                    <div className="fld full">
-                      <label>Custom Brand Name *</label>
-                      <input name="brand_custom" value={form.brand_custom}
-                        onChange={handleChange} placeholder="Enter brand name" required />
+            <form className="adm-form" onSubmit={handleSubmit}>
+              <div className="adm-main">
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Basic Information</h3>
+                      <p className="adm-sec-sub">Name, category, brand and identifiers.</p>
                     </div>
-                  )}
-
-                  <div className="fld">
-                    <label>Model Number</label>
-                    <input name="model" value={form.model} onChange={handleChange}
-                      placeholder="Enter model number" />
                   </div>
+                  <div className="adm-grid">
+                    <div className="fld full">
+                      <label>Product Name *</label>
+                      <input name="name" value={form.name} onChange={handleChange}
+                        placeholder="e.g. Colour A3 Multifunction Laser Printer" required />
+                    </div>
 
-                  <div className="fld">
-                    <label>SKU / Product Code</label>
-                    <input name="sku" value={form.sku} onChange={handleChange}
-                      placeholder="Enter product SKU" />
-                  </div>
-                </div>
-              </div>
+                    <div className="fld">
+                      <label>Category *</label>
+                      <select name="category" value={form.category} onChange={handleChange} required>
+                        <option value="">Select category</option>
+                        <option value="Printers">Printers</option>
+                        <option value="Toner Cartridges">Toner Cartridges</option>
+                        <option value="Ink Cartridges">Ink Cartridges</option>
+                        <option value="Drum Units">Drum Units</option>
+                        <option value="Printer Parts">Printer Parts</option>
+                        <option value="Printer Accessories">Printer Accessories</option>
+                        <option value="Labels & Ribbons">Labels &amp; Ribbons</option>
+                      </select>
+                    </div>
 
-              <div className="adm-sec">
-                <h3>Product Filters & Classification</h3>
-                <p className="adm-hint" style={{ margin: "-6px 0 16px" }}>
-                  These selections power the filters shown on the customer product listing page.
-                </p>
-                <div className="adm-grid">
-                  <div className="fld">
-                    <label>Printing Technology</label>
-                    <select name="technology" value={form.technology} onChange={handleChange}>
-                      <option value="">Select technology</option>
-                      <option value="Laser">Laser</option>
-                      <option value="Inkjet">Inkjet</option>
-                      <option value="Barcode">Barcode</option>
-                    </select>
-                  </div>
+                    <div className="fld">
+                      <label>Brand *</label>
+                      <select name="brand" value={form.brand} onChange={handleChange} required>
+                        <option value="">Select brand</option>
+                        {KNOWN_BRANDS.map((brand) => (
+                          <option key={brand} value={brand}>{brand}</option>
+                        ))}
+                        <option value="Other">Other / Custom brand</option>
+                      </select>
+                    </div>
 
-                  <div className="fld">
-                    <label>Printer Type</label>
-                    <select name="printer_type" value={form.printer_type} onChange={handleChange}>
-                      <option value="">Select printer type</option>
-                      <option value="Colour">Colour</option>
-                      <option value="Mono">Mono / Monochrome</option>
-                    </select>
-                  </div>
+                    {form.brand === "Other" && (
+                      <div className="fld full">
+                        <label>Custom Brand Name *</label>
+                        <input name="brand_custom" value={form.brand_custom}
+                          onChange={handleChange} placeholder="Enter brand name" required />
+                      </div>
+                    )}
 
-                  <div className="fld">
-                    <label>Paper / Media Format</label>
-                    <select name="paper_format" value={form.paper_format} onChange={handleChange}>
-                      <option value="">Select format</option>
-                      <option value="A3">A3</option>
-                      <option value="A4">A4</option>
-                      <option value="A3 / A4">A3 / A4</option>
-                    </select>
-                  </div>
+                    <div className="fld">
+                      <label>Model Number</label>
+                      <input name="model" value={form.model} onChange={handleChange}
+                        placeholder="Enter model number" />
+                    </div>
 
-                  <div className="fld">
-                    <label>Function</label>
-                    <select name="function_type" value={form.function_type} onChange={handleChange}>
-                      <option value="">Select function</option>
-                      <option value="Single Function">Single Function</option>
-                      <option value="Multifunction">Multifunction</option>
-                    </select>
+                    <div className="fld">
+                      <label>SKU / Product Code</label>
+                      <input name="sku" value={form.sku} onChange={handleChange}
+                        placeholder="Enter product SKU" />
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="adm-sec">
-                <h3>Pricing Information</h3>
-                <div className="adm-grid three">
-                  <div className="fld">
-                    <label>MRP (₹)</label>
-                    <input type="number" name="mrp" min="0" step="0.01"
-                      value={form.mrp} onChange={handleChange} placeholder="Maximum retail price" />
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Product Filters &amp; Classification</h3>
+                      <p className="adm-sec-sub">These selections power the filters shown on the customer product listing page.</p>
+                    </div>
                   </div>
+                  <div className="adm-grid">
+                    <div className="fld">
+                      <label>Printing Technology</label>
+                      <select name="technology" value={form.technology} onChange={handleChange}>
+                        <option value="">Select technology</option>
+                        <option value="Laser">Laser</option>
+                        <option value="Inkjet">Inkjet</option>
+                        <option value="Barcode">Barcode</option>
+                      </select>
+                    </div>
 
-                  <div className="fld">
-                    <label>Selling Price (₹) *</label>
-                    <input type="number" name="price" min="0.01" step="0.01"
-                      value={form.price} onChange={handleChange} placeholder="Selling price" required />
-                  </div>
+                    <div className="fld">
+                      <label>Printer Type</label>
+                      <select name="printer_type" value={form.printer_type} onChange={handleChange}>
+                        <option value="">Select printer type</option>
+                        <option value="Colour">Colour</option>
+                        <option value="Mono">Mono / Monochrome</option>
+                      </select>
+                    </div>
 
-                  <div className="fld">
-                    <label>Delivery Charge per Unit (₹)</label>
-                    <input type="number" name="delivery_charge" min="0" step="0.01"
-                      value={form.delivery_charge} onChange={handleChange} required />
-                  </div>
-                </div>
-                <p className="adm-hint" style={{ margin: "10px 0 0" }}>
-                  Delivery charge is multiplied by the ordered quantity.
-                </p>
-              </div>
+                    <div className="fld">
+                      <label>Paper / Media Format</label>
+                      <select name="paper_format" value={form.paper_format} onChange={handleChange}>
+                        <option value="">Select format</option>
+                        <option value="A3">A3</option>
+                        <option value="A4">A4</option>
+                        <option value="A3 / A4">A3 / A4</option>
+                      </select>
+                    </div>
 
-              <div className="adm-sec">
-                <h3>Inventory Information</h3>
-                <div className="adm-grid">
-                  <div className="fld">
-                    <label>Available Stock Quantity *</label>
-                    <input type="number" name="stock_quantity" min="0" step="1"
-                      value={form.stock_quantity} onChange={handleChange} required />
-                  </div>
-
-                  <div className="fld">
-                    <label>Warranty</label>
-                    <input name="warranty" value={form.warranty} onChange={handleChange}
-                      placeholder="e.g. 1 Year Onsite Warranty" />
-                  </div>
-                </div>
-              </div>
-
-              <div className="adm-sec">
-                <h3>Product Details</h3>
-                <div className="adm-grid">
-                  <div className="fld full">
-                    <label>Description</label>
-                    <textarea name="description" value={form.description} onChange={handleChange}
-                      placeholder="Enter complete product description" rows="5" />
-                  </div>
-
-                  <div className="fld full">
-                    <label>Technical Specifications (JSON)</label>
-                    <textarea className="mono" name="specifications" value={form.specifications}
-                      onChange={handleChange} placeholder="Enter specifications JSON" rows="9" />
-                    <small>Use an array of sections. Each section contains a title and fields.</small>
-                  </div>
-
-                  <div className="fld full">
-                    <pre className="adm-code">{`[
-  {
-    "title": "Print Specifications",
-    "fields": [
-      { "label": "Print Speed", "type": "text", "value": "25 ppm" },
-      { "label": "Print Technology", "type": "text", "value": "Laser" }
-    ]
-  },
-  {
-    "title": "Connectivity",
-    "fields": [
-      { "label": "Interface", "type": "text", "value": "USB, Ethernet, WiFi" }
-    ]
-  }
-]`}</pre>
+                    <div className="fld">
+                      <label>Function</label>
+                      <select name="function_type" value={form.function_type} onChange={handleChange}>
+                        <option value="">Select function</option>
+                        <option value="Single Function">Single Function</option>
+                        <option value="Multifunction">Multifunction</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="adm-sec">
-                <h3>Product Image</h3>
-                <label htmlFor="product-image" className="upload-box">
-                  {preview ? (
-                    <img src={preview} alt="Product preview" />
-                  ) : (
-                    <>
-                      <ImagePlus size={30} />
-                      <span>Click to upload image</span>
-                      <small>JPG, PNG or WebP · Maximum 2 MB</small>
-                    </>
-                  )}
-                </label>
-                <input id="product-image" type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handleImage} hidden />
-                {editingId && (
-                  <p className="adm-hint" style={{ margin: "10px 0 0" }}>
-                    Leave the image unchanged to keep the existing product image. Select a new image to replace it.
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Pricing Information</h3>
+                      <p className="adm-sec-sub">MRP, selling price and delivery charge.</p>
+                    </div>
+                  </div>
+                  <div className="adm-grid three">
+                    <div className="fld">
+                      <label>MRP (₹)</label>
+                      <input type="number" name="mrp" min="0" step="0.01"
+                        value={form.mrp} onChange={handleChange} placeholder="Maximum retail price" />
+                    </div>
+
+                    <div className="fld">
+                      <label>Selling Price (₹) *</label>
+                      <input type="number" name="price" min="0.01" step="0.01"
+                        value={form.price} onChange={handleChange} placeholder="Selling price" required />
+                    </div>
+
+                    <div className="fld">
+                      <label>Delivery Charge / Unit (₹)</label>
+                      <input type="number" name="delivery_charge" min="0" step="0.01"
+                        value={form.delivery_charge} onChange={handleChange} required />
+                    </div>
+                  </div>
+                  <p className="adm-hint">
+                    Delivery charge is multiplied by the ordered quantity.
                   </p>
-                )}
+                </div>
+
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Return &amp; Replacement Policy</h3>
+                      <p className="adm-sec-sub">Configure refund and replacement windows.</p>
+                    </div>
+                  </div>
+                  <div className="adm-grid">
+                    <div className="fld">
+                      <label>Refund Available</label>
+                      <select name="refund_enabled" value={form.refund_enabled} onChange={handleChange}>
+                        <option value="1">Yes</option>
+                        <option value="0">No</option>
+                      </select>
+                    </div>
+                    <div className="fld">
+                      <label>Refund Period (Days)</label>
+                      <input type="number" name="refund_days" min="0" max="365" step="1"
+                        value={form.refund_days} onChange={handleChange} />
+                    </div>
+                    <div className="fld">
+                      <label>Replacement Available</label>
+                      <select name="replacement_enabled" value={form.replacement_enabled} onChange={handleChange}>
+                        <option value="1">Yes</option>
+                        <option value="0">No</option>
+                      </select>
+                    </div>
+                    <div className="fld">
+                      <label>Replacement Period (Days)</label>
+                      <input type="number" name="replacement_days" min="0" max="365" step="1"
+                        value={form.replacement_days} onChange={handleChange} />
+                    </div>
+                  </div>
+                  <p className="adm-hint">
+                    Set each option independently. A period of 0 days disables that option's time window.
+                  </p>
+                </div>
+
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Inventory Information</h3>
+                      <p className="adm-sec-sub">Stock on hand and warranty details.</p>
+                    </div>
+                  </div>
+                  <div className="adm-grid">
+                    <div className="fld">
+                      <label>Available Stock Quantity *</label>
+                      <input type="number" name="stock_quantity" min="0" step="1"
+                        value={form.stock_quantity} onChange={handleChange} required />
+                    </div>
+
+                    <div className="fld">
+                      <label>Warranty</label>
+                      <input name="warranty" value={form.warranty} onChange={handleChange}
+                        placeholder="e.g. 1 Year Onsite Warranty" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Product Details</h3>
+                      <p className="adm-sec-sub">Description and technical specifications. Empty rows are ignored when saving.</p>
+                    </div>
+                  </div>
+                  <div className="adm-grid">
+                    <div className="fld full">
+                      <label>Description</label>
+                      <textarea name="description" value={form.description} onChange={handleChange}
+                        placeholder="Enter complete product description" rows="5" />
+                    </div>
+
+                    <div className="fld full">
+                      <label>Technical Specifications</label>
+                      <small>Create groups such as General, Print, Connectivity or Paper Handling.</small>
+
+                      <div className="adm-spec-list">
+                        {specSections.map((section, sectionIndex) => (
+                          <div className="adm-spec-section" key={`spec-section-${sectionIndex}`}>
+                            <div className="adm-spec-head">
+                              <input
+                                value={section.title}
+                                onChange={(event) => updateSpecSection(sectionIndex, { title: event.target.value })}
+                                placeholder="Section name (e.g. General)"
+                                aria-label={`Section ${sectionIndex + 1} name`}
+                              />
+                              <button
+                                type="button"
+                                className="adm-btn adm-btn-danger"
+                                onClick={() => removeSpecSection(sectionIndex)}
+                                disabled={specSections.length === 1}
+                                title="Remove section"
+                              >
+                                <Trash2 size={15} /> Remove
+                              </button>
+                            </div>
+
+                            {section.fields.map((field, fieldIndex) => (
+                              <div className="adm-spec-row" key={`spec-${sectionIndex}-${fieldIndex}`}>
+                                <input
+                                  value={field.label}
+                                  onChange={(event) => updateSpecField(sectionIndex, fieldIndex, "label", event.target.value)}
+                                  placeholder="Specification (e.g. Print Speed)"
+                                  aria-label="Specification name"
+                                />
+                                <input
+                                  value={field.value}
+                                  onChange={(event) => updateSpecField(sectionIndex, fieldIndex, "value", event.target.value)}
+                                  placeholder="Value (e.g. 50 ppm)"
+                                  aria-label="Specification value"
+                                />
+                                <button
+                                  type="button"
+                                  className="adm-btn adm-btn-danger adm-btn-icon"
+                                  onClick={() => removeSpecField(sectionIndex, fieldIndex)}
+                                  title="Remove specification"
+                                  aria-label="Remove specification"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            ))}
+
+                            <div className="adm-spec-actions">
+                              <button
+                                type="button"
+                                className="adm-btn adm-btn-sm"
+                                onClick={() => addSpecField(sectionIndex)}
+                              >
+                                <Plus size={15} /> Add specification
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <button type="button" className="adm-btn adm-btn-primary adm-add-section" onClick={addSpecSection}>
+                        <Plus size={16} /> Add section
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {error && <p className="adm-alert error">{error}</p>}
-              {success && <p className="adm-alert success">{success}</p>}
+              <aside className="adm-aside">
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Product Image</h3>
+                      <p className="adm-sec-sub">JPG, PNG or WebP · max 2 MB</p>
+                    </div>
+                  </div>
+                  <label htmlFor="product-image" className="upload-box">
+                    {preview ? (
+                      <img src={preview} alt="Product preview" />
+                    ) : (
+                      <>
+                        <span className="up-icon"><ImagePlus size={30} /></span>
+                        <span>Click to upload image</span>
+                        <small>JPG, PNG or WebP · Maximum 2 MB</small>
+                      </>
+                    )}
+                  </label>
+                  <input id="product-image" type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleImage} hidden />
+                  {preview && (
+                    <label htmlFor="product-image" className="adm-btn adm-btn-sm adm-replace">
+                      <ImagePlus size={15} /> Change image
+                    </label>
+                  )}
+                  {editingId && (
+                    <p className="adm-hint">
+                      Leave the image unchanged to keep the existing product image. Select a new image to replace it.
+                    </p>
+                  )}
+                </div>
 
-              <div className="adm-form-actions">
-                <button className="adm-btn adm-btn-primary adm-btn-block" disabled={loading}>
-                  {loading ? "Saving..." : editingId ? "Update Product" : "Save Product"}
-                </button>
+                <div className="adm-save">
+                  {error && <p className="adm-alert error">{error}</p>}
+                  {success && <p className="adm-alert success">{success}</p>}
 
-                {editingId && (
-                  <button type="button" className="adm-btn adm-btn-block"
-                    style={{ flex: "0 1 auto", width: "auto" }}
-                    onClick={resetForm}>
-                    <X size={17} /> Cancel Editing
-                  </button>
-                )}
-              </div>
+                  <div className="adm-form-actions">
+                    <button className="adm-btn adm-btn-primary adm-btn-block" disabled={loading}>
+                      {loading ? "Saving..." : editingId ? "Update Product" : "Save Product"}
+                    </button>
+
+                    {editingId && (
+                      <button type="button" className="adm-btn adm-btn-block" onClick={resetForm}>
+                        <X size={17} /> Cancel Editing
+                      </button>
+                    )}
+                  </div>
+                  <p className="adm-save-note">Fields marked * are required.</p>
+                </div>
+              </aside>
             </form>
           </section>
         )}
 
         {isProductsPage && (
           <section>
-            <div className="adm-list-head">
-              <h2>All Products ({products.length})</h2>
+            <div className="adm-toolbar">
+              <div className="adm-toolbar-row">
+                <label className="adm-search">
+                  <Search size={18} />
+                  <input
+                    value={query}
+                    onChange={(e) => { setQuery(e.target.value); setPage(1); }}
+                    placeholder="Search by name, brand, model or SKU…"
+                  />
+                </label>
+
+                <select className="adm-select" value={categoryFilter}
+                  onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}>
+                  <option value="">All categories</option>
+                  {categories.map((category) => (
+                    <option key={category} value={category}>{category}</option>
+                  ))}
+                </select>
+
+                <select className="adm-select" value={sortBy}
+                  onChange={(e) => { setSortBy(e.target.value); setPage(1); }}>
+                  <option value="default">Sort: Default</option>
+                  <option value="name">Name A–Z</option>
+                  <option value="price_asc">Price: low to high</option>
+                  <option value="price_desc">Price: high to low</option>
+                  <option value="stock_asc">Stock: lowest first</option>
+                </select>
+              </div>
+
+              <div className="adm-chipbar" role="group" aria-label="Filter by status">
+                {[
+                  ["all", "All", products.length],
+                  ["published", "Published", publishedCount],
+                  ["unpublished", "Unpublished", products.length - publishedCount],
+                  ["low", "Low stock", lowCount],
+                  ["out", "Out of stock", outCount]
+                ].map(([value, text, count]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={statusFilter === value ? "active" : ""}
+                    onClick={() => { setStatusFilter(value); setPage(1); }}
+                  >
+                    {text} <em>{count}</em>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {listLoading ? (
               <div className="adm-empty">Loading products...</div>
             ) : products.length === 0 ? (
-              <div className="adm-empty">No products added yet.</div>
+              <div className="adm-empty">
+                No products added yet.
+                <div>
+                  <button type="button" className="adm-btn adm-btn-primary" onClick={() => navigate("/admin/products/add")}>
+                    <Plus size={17} /> Add your first product
+                  </button>
+                </div>
+              </div>
+            ) : filteredProducts.length === 0 ? (
+              <div className="adm-empty">
+                No products match your filters.
+                <div>
+                  <button type="button" className="adm-btn" onClick={clearFilters}>Clear filters</button>
+                </div>
+              </div>
             ) : (
-              products.map((product) => {
-                const isPublished = Number(product.is_published) === 1;
-                const lowStock = Number(product.stock_quantity ?? 0) <= 5;
+              <>
+                <p className="adm-result-line">
+                  Showing <strong>{pageStart + 1}–{Math.min(pageStart + pageSize, filteredProducts.length)}</strong> of{" "}
+                  <strong>{filteredProducts.length}</strong> products{filtersActive ? " (filtered)" : ""}
+                </p>
 
-                return (
-                  <div className="adm-row" key={product.id}>
-                    <img
-                      className="adm-thumb"
-                      src={`${API_URL}/admin/products/${product.id}/image`}
-                      alt={product.name}
-                    />
+                <div className="adm-products">
+                  {visibleProducts.map((product) => {
+                    const isPublished = Number(product.is_published) === 1;
+                    const stock = stockOf(product);
+                    const discount =
+                      product.mrp != null && Number(product.mrp) > Number(product.price)
+                        ? Math.round((1 - Number(product.price) / Number(product.mrp)) * 100)
+                        : 0;
 
-                    <div className="adm-info">
-                      <strong className="adm-name">{product.name}</strong>
-                      <div className="adm-chips">
-                        {product.brand && <span className="adm-chip">Brand: {product.brand}</span>}
-                        {product.model && <span className="adm-chip">Model: {product.model}</span>}
-                        {product.sku && <span className="adm-chip">SKU: {product.sku}</span>}
-                        <span className={`adm-chip ${lowStock ? "low" : ""}`}>
-                          Stock: {product.stock_quantity ?? 0}
-                        </span>
-                        {product.warranty && <span className="adm-chip">Warranty: {product.warranty}</span>}
-                      </div>
-                    </div>
+                    return (
+                      <article className="adm-pcard" key={product.id}>
+                        <div className="adm-pimg">
+                          <img
+                            src={`${API_URL}/admin/products/${product.id}/image`}
+                            alt={product.name}
+                          />
+                          <span className={`adm-badge ${isPublished ? "on" : "off"}`}>
+                            {isPublished ? "Published" : "Unpublished"}
+                          </span>
+                          {discount > 0 && <span className="adm-off">{discount}% off</span>}
+                        </div>
 
-                    <div className="adm-price">
-                      <strong>₹{formatPrice(product.price)}</strong>
-                      {product.mrp != null && <s>MRP ₹{formatPrice(product.mrp)}</s>}
-                      <small>Delivery ₹{formatPrice(product.delivery_charge)} / unit</small>
-                      <span className={`adm-badge ${isPublished ? "on" : "off"}`}>
-                        {isPublished ? "Published" : "Unpublished"}
-                      </span>
-                    </div>
+                        <div className="adm-pbody">
+                          {product.category && <span className="adm-cat">{product.category}</span>}
+                          <strong className="adm-name">{product.name}</strong>
 
-                    <div className="adm-actions">
-                      <button type="button" className="adm-btn adm-btn-sm"
-                        onClick={() => editProduct(product)} disabled={busyProductId === product.id}>
-                        <Pencil size={15} /> Edit
-                      </button>
+                          <div className="adm-chips">
+                            {product.brand && <span className="adm-chip">{product.brand}</span>}
+                            {product.model && <span className="adm-chip">Model: {product.model}</span>}
+                            {product.sku && <span className="adm-chip">SKU: {product.sku}</span>}
+                            <span className={`adm-chip ${stock <= 0 ? "out" : stock <= 5 ? "low" : ""}`}>
+                              {stock <= 0 ? "Out of stock" : `Stock: ${stock}`}
+                            </span>
+                            {product.warranty && <span className="adm-chip">Warranty: {product.warranty}</span>}
+                          </div>
 
-                      <button type="button" className="adm-btn adm-btn-sm"
-                        onClick={() => togglePublish(product)} disabled={busyProductId === product.id}>
-                        {isPublished
-                          ? <><EyeOff size={15} /> Unpublish</>
-                          : <><Eye size={15} /> Publish</>}
-                      </button>
+                          <div className="adm-price">
+                            <strong>₹{formatPrice(product.price)}</strong>
+                            {product.mrp != null && <s>MRP ₹{formatPrice(product.mrp)}</s>}
+                            <small>Delivery ₹{formatPrice(product.delivery_charge)} / unit</small>
+                          </div>
+                        </div>
 
-                      <button type="button" className="adm-btn adm-btn-sm adm-btn-danger"
-                        onClick={() => deleteProduct(product)} disabled={busyProductId === product.id}
-                        title="Delete product">
-                        <Trash2 size={15} /> Delete
-                      </button>
-                    </div>
+                        <div className="adm-actions">
+                          <button type="button" className="adm-btn adm-btn-sm"
+                            onClick={() => editProduct(product)} disabled={busyProductId === product.id}>
+                            <Pencil size={15} /> Edit
+                          </button>
+
+                          <button type="button" className="adm-btn adm-btn-sm"
+                            onClick={() => togglePublish(product)} disabled={busyProductId === product.id}>
+                            {isPublished
+                              ? <><EyeOff size={15} /> Unpublish</>
+                              : <><Eye size={15} /> Publish</>}
+                          </button>
+
+                          <button type="button" className="adm-btn adm-btn-sm adm-btn-danger"
+                            onClick={() => deleteProduct(product)} disabled={busyProductId === product.id}
+                            title="Delete product" aria-label="Delete product">
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                <div className="adm-pager">
+                  <span>Page {currentPage} of {totalPages}</span>
+                  <div className="adm-pager-controls">
+                    <select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }} aria-label="Products per page">
+                      <option value={12}>12 / page</option>
+                      <option value={24}>24 / page</option>
+                      <option value={48}>48 / page</option>
+                    </select>
+                    <button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} aria-label="Previous page">
+                      <ChevronLeft size={18} />
+                    </button>
+                    <strong>{currentPage} / {totalPages}</strong>
+                    <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)} aria-label="Next page">
+                      <ChevronRight size={18} />
+                    </button>
                   </div>
-                );
-              })
+                </div>
+              </>
             )}
           </section>
         )}

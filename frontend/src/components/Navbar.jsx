@@ -1,5 +1,4 @@
-
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Link,
   useLocation,
@@ -17,6 +16,11 @@ import {
   Menu,
   X,
   ChevronDown,
+  BarChart3,
+  ChartColumn,
+  Bell,
+  CheckCheck,
+  History,
 } from "lucide-react";
 
 import {
@@ -24,11 +28,18 @@ import {
   getCustomerToken,
   customerApiRequest,
 } from "../services/customerApi";
+import { apiRequest } from "../services/api";
 
 import { useCart } from "../context/CartContext";
 
 const css = `
-.navbar {
+/* .navbar.navbar (2 classes) beats the old .navbar { height: 72px; padding: 0 7% }
+   rule in index.css, which was squashing this header and making the second
+   row overflow on top of the page content. */
+.navbar.navbar {
+  height: auto;
+  min-height: 0;
+  padding: 0;
   --red-1: #e11d2e;
   --red-2: #b3121f;
   --red-3: #7a0b14;
@@ -47,7 +58,7 @@ const css = `
   margin: 0;
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: 50;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -96,33 +107,21 @@ const css = `
   flex-shrink: 0;
 }
 
-.brand-icon {
-  width: 42px;
-  height: 42px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #ffffff;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  border-radius: 12px;
-  box-shadow: 0 10px 20px -10px rgba(225, 29, 46, 0.9);
-  transition: transform 0.5s var(--ease), box-shadow 0.4s ease;
-}
-
-.brand:hover .brand-icon {
-  transform: rotate(-10deg) scale(1.08);
-  box-shadow: 0 14px 26px -10px rgba(225, 29, 46, 1);
+.brand-logo {
+  width: 45px;
+  height: 45px;
+  object-fit: contain;
 }
 
 .brand-name {
-  font-size: 22px;
-  font-weight: 850;
-  letter-spacing: -0.8px;
-  color: var(--red-3);
+  font-size: 21px;
+  font-weight: 800;
+  color: #222;
+  white-space: nowrap;
 }
 
 .brand-name span {
-  color: var(--red-1);
+  color: #eb2525;
 }
 
 /* ---------- SEARCH ---------- */
@@ -540,6 +539,26 @@ const css = `
   cursor: pointer;
 }
 
+
+/* ADMIN NOTIFICATIONS */
+.nav-admin-notifications { position: relative; display: inline-flex; align-items: center; }
+.nav-admin-notification-button { display:inline-flex; align-items:center; gap:7px; padding:8px 11px; border:1px solid #f3d3d6; border-radius:10px; background:#fff6f6; color:#b3121f; font:inherit; font-size:12px; font-weight:750; cursor:pointer; }
+.nav-admin-notification-count { display:inline-flex; align-items:center; justify-content:center; min-width:19px; height:19px; padding:0 5px; border-radius:999px; background:#e11d2e; color:#fff; font-size:10px; font-weight:900; }
+.nav-admin-notification-panel { position:absolute; top:calc(100% + 13px); right:0; z-index:1001; width:min(390px,calc(100vw - 24px)); max-height:440px; overflow:auto; padding:12px; border:1px solid #f3d3d6; border-radius:16px; background:#fff; color:#3b1f23; box-shadow:0 24px 60px -24px rgba(60,10,18,.4); }
+.nav-admin-notification-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:4px 4px 10px; border-bottom:1px solid #f3d3d6; }
+.nav-admin-notification-head strong { color:#7a0b14; font-size:14px; }
+.nav-admin-notification-head button { border:0; background:transparent; color:#b3121f; font:inherit; font-size:11px; font-weight:800; cursor:pointer; }
+.nav-admin-notification-head button:disabled { opacity:.45; cursor:default; }
+.nav-admin-notification-empty { padding:24px 10px; color:#7c5b5f; text-align:center; font-size:12px; }
+.nav-admin-notification-item { display:flex; width:100%; gap:10px; padding:11px 8px; border:0; border-bottom:1px solid #f6e7e9; border-radius:9px; background:#fff; color:#3b1f23; text-align:left; cursor:pointer; }
+.nav-admin-notification-item:last-child { border-bottom:0; }
+.nav-admin-notification-item:hover,.nav-admin-notification-item.unread { background:#fff5f6; }
+.nav-admin-notification-dot { width:8px; height:8px; flex:none; margin-top:5px; border-radius:50%; background:#e11d2e; }
+.nav-admin-notification-item.read .nav-admin-notification-dot { background:#d7c5c8; }
+.nav-admin-notification-copy { display:grid; gap:3px; min-width:0; }
+.nav-admin-notification-copy strong { color:#7a0b14; font-size:12px; }
+.nav-admin-notification-copy span { color:#7c5b5f; font-size:11px; line-height:1.4; }
+.nav-admin-notification-copy small { color:#9a7d81; font-size:10px; }
 /* admin header */
 .navbar-admin .navbar-main {
   min-height: 70px;
@@ -581,81 +600,75 @@ const css = `
   to   { opacity: 1; transform: none; }
 }
 
-/* ---------- TABLET ---------- */
-@media (max-width: 1050px) {
-  .navbar-main {
-    gap: 18px;
-    padding-left: 3%;
-    padding-right: 3%;
-  }
+/* ---------- ADMIN LAYOUT ---------- */
+.navbar-main > .nav-admin-notifications { margin-left: auto; }
+.navbar-admin .navbar-main { gap: 16px; }
+.navbar-admin .navbar-nav-links { justify-content: space-between; gap: 16px; }
+.navbar-admin .navbar-nav-links > a { flex-direction: row; gap: 7px; }
+.mobile-menu > a.active { color: var(--red-1); }
 
-  .navbar-actions { gap: 13px; }
-
-  .navbar-nav-links {
-    gap: 22px;
-    padding-left: 3%;
-    padding-right: 3%;
-  }
-
-  .brand-name { font-size: 20px; }
-}
-
-/* ---------- MOBILE ---------- */
-@media (max-width: 760px) {
-  .navbar-main {
-    min-height: 65px;
-    padding: 0 17px;
-    gap: 12px;
-  }
-
-  .brand-icon {
-    width: 38px;
-    height: 38px;
-  }
-
-  .brand-name { font-size: 19px; }
-
-  .navbar-search,
+/* ---------- TABLET: actions move into the menu ---------- */
+@media (max-width: 1150px) {
+  .navbar-main { gap: 16px; padding: 0 3%; }
+  .navbar-nav-links { gap: 22px; padding: 0 3%; overflow-x: visible; }
   .navbar-actions,
-  .navbar-navigation {
-    display: none;
-  }
-
-  .mobile-menu-toggle {
-    display: inline-flex;
-    flex-shrink: 0;
-  }
-
+  .navbar-admin .navbar-navigation { display: none; }
+  .navbar-search { max-width: none; }
+  .mobile-menu-toggle { display: inline-flex; flex-shrink: 0; }
+  .navbar:not(.navbar-admin) .mobile-menu-toggle { margin-left: auto; }
   .mobile-menu {
-    padding: 13px 18px 18px;
     display: flex;
     flex-direction: column;
+    padding: 13px 3% 18px;
     background: #ffffff;
     border-top: 1px solid var(--red-line);
-    box-shadow: 0 18px 28px -16px rgba(122, 11, 20, 0.35);
-    max-height: calc(100vh - 68px);
+    max-height: calc(100vh - 80px);
+    max-height: calc(100dvh - 80px);
     overflow-y: auto;
-    animation: menu-down 0.4s var(--ease) both;
+    overscroll-behavior: contain;
+    animation: menu-down 0.3s var(--ease) both;
   }
+  .mobile-menu > a, .mobile-menu > button { flex-shrink: 0; }
+}
 
-  .mobile-menu > * {
-    animation: menu-item-in 0.45s var(--ease) both;
+@media (min-width: 761px) {
+  .mobile-search { display: none; }
+}
+
+@media (min-width: 761px) and (max-width: 1150px) {
+  .navbar-admin .mobile-menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
   }
+}
 
-  .mobile-menu > *:nth-child(1)  { animation-delay: 0.03s; }
-  .mobile-menu > *:nth-child(2)  { animation-delay: 0.06s; }
-  .mobile-menu > *:nth-child(3)  { animation-delay: 0.09s; }
-  .mobile-menu > *:nth-child(4)  { animation-delay: 0.12s; }
-  .mobile-menu > *:nth-child(5)  { animation-delay: 0.15s; }
-  .mobile-menu > *:nth-child(6)  { animation-delay: 0.18s; }
-  .mobile-menu > *:nth-child(7)  { animation-delay: 0.21s; }
-  .mobile-menu > *:nth-child(8)  { animation-delay: 0.24s; }
-  .mobile-menu > *:nth-child(n+9) { animation-delay: 0.27s; }
+/* ---------- PHONE ---------- */
+@media (max-width: 760px) {
+  .navbar-main,
+  .navbar-admin .navbar-main { min-height: 65px; padding: 0 14px; gap: 10px; }
+  .navbar-search,
+  .navbar-navigation { display: none; }
+  .brand-logo { width: 38px; height: 38px; }
+  .brand-name { font-size: 18px; }
+  .mobile-menu { padding: 13px 18px 18px; }
+  .mobile-search { flex-shrink: 0; }
+  .mobile-search input { font-size: 16px; }
+
+  /* bell only; the panel spans the screen under the header */
+  .nav-admin-notifications { position: static; }
+  .nav-admin-notification-button { position: relative; width: 42px; height: 42px; justify-content: center; padding: 0; }
+  .nav-admin-notification-label { display: none; }
+  .nav-admin-notification-count { position: absolute; top: -6px; right: -6px; }
+  .nav-admin-notification-panel { top: calc(100% + 8px); left: 12px; right: 12px; width: auto; max-height: 70vh; }
 }
 
 @media (max-width: 380px) {
-  .navbar-main { padding: 0 12px; }
-  .brand-name { font-size: 17px; }
+  .navbar-main,
+  .navbar-admin .navbar-main { padding: 0 10px; gap: 8px; }
+  .brand { gap: 6px; }
+  .brand-logo { width: 32px; height: 32px; }
+  .brand-name { font-size: 16px; }
 }
 
 /* ---------- ACCESSIBILITY ---------- */
@@ -677,6 +690,20 @@ const css = `
 }
 `;
 
+const ADMIN_LINKS = [
+  { to: "/admin/dashboard", label: "Overview", icon: ChartColumn, exact: true },
+  { to: "/admin/products/add", label: "Add Product", icon: PlusCircle, exact: true },
+  { to: "/admin/products", label: "View All Products", icon: Package, exact: true },
+  { to: "/admin/orders", label: "Orders", icon: ShoppingBag },
+  
+  { to: "/admin/cod-collections", label: "COD Collections", icon: Package },
+  { to: "/admin/returns", label: "Returns", icon: Package },
+  { to: "/admin/reports", label: "Reports", icon: BarChart3 },
+  { to: "/admin/delivery-staff", label: "Delivery Staff", icon: UserRound, exact: true },
+  { to: "/admin/delivery-staff-report", label: "Delivery Staff Report", icon: ChartColumn, exact: true },
+  { to: "/admin/audit-logs", label: "Audit Logs", icon: History, exact: true },
+];
+
 export default function Navbar({ admin = false }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -689,6 +716,9 @@ export default function Navbar({ admin = false }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
+  const [adminNotifications, setAdminNotifications] = useState([]);
+  const [adminUnreadCount, setAdminUnreadCount] = useState(0);
+  const [adminNotificationsOpen, setAdminNotificationsOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -716,6 +746,72 @@ export default function Navbar({ admin = false }) {
 
     return () => { mounted = false; };
   }, [location.pathname]);
+
+  const notificationRef = useRef(null);
+
+  useEffect(() => {
+    setAdminNotificationsOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!adminNotificationsOpen) return undefined;
+    const close = (event) => {
+      if (event.type === "keydown" ? event.key === "Escape" : !notificationRef.current?.contains(event.target)) {
+        setAdminNotificationsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [adminNotificationsOpen]);
+
+  useEffect(() => {
+    if (!admin) return undefined;
+    let active = true;
+    const load = async () => {
+      try {
+        const data = await apiRequest("/admin/notifications");
+        if (!active) return;
+        setAdminNotifications(data.notifications || []);
+        setAdminUnreadCount(Number(data.unread_count || 0));
+      } catch (error) {
+        if (error.status !== 401) console.error("Admin notifications could not be loaded:", error.message);
+      }
+    };
+    load();
+    const timer = window.setInterval(load, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [admin]);
+
+  async function openAdminNotification(item) {
+    try {
+      if (!Number(item.is_read)) {
+        await apiRequest(`/admin/notifications/${item.id}/read`, { method: "PATCH" });
+        setAdminNotifications((items) => items.map((n) => n.id === item.id ? { ...n, is_read: 1 } : n));
+        setAdminUnreadCount((count) => Math.max(0, count - 1));
+      }
+    } catch (error) { console.error("Unable to mark notification as read:", error.message); }
+    setAdminNotificationsOpen(false);
+    if (item.reference_type === "return") navigate("/admin/returns");
+    else if (item.reference_type === "order") navigate(`/admin/orders/${item.reference_id}`);
+  }
+
+  async function markAllAdminNotificationsRead() {
+    try {
+      await apiRequest("/admin/notifications/read-all", { method: "PATCH" });
+      setAdminNotifications((items) => items.map((n) => ({ ...n, is_read: 1 })));
+      setAdminUnreadCount(0);
+    } catch (error) { console.error("Unable to mark notifications as read:", error.message); }
+  }
+
+  function formatAdminNotificationDate(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
 
   function handleLogout() {
     clearCustomerSession();
@@ -745,21 +841,32 @@ export default function Navbar({ admin = false }) {
 
   const isActive = (path) => location.pathname === path;
 
+  const adminLinks = ADMIN_LINKS.map(({ to, label, icon: Icon, exact }) => {
+    const active = exact ? isActive(to) : location.pathname.startsWith(to);
+    return (
+      <Link key={to} to={to} className={active ? "active" : ""} onClick={closeMobileMenu}>
+        <Icon size={16} /> {label}
+      </Link>
+    );
+  });
+
   return (
     <header className={`navbar ${admin ? "navbar-admin" : ""}`}>
       <style>{css}</style>
 
       <div className="navbar-main">
-        {/* BRAND */}
-        <Link to="/" className="brand" onClick={closeMobileMenu}>
-          <span className="brand-icon">
-            <ShoppingBag size={24} strokeWidth={2.2} />
-          </span>
+       {/* BRAND */}
+<Link to="/" className="brand" onClick={closeMobileMenu}>
+  <img
+    src="/Vlogo.png"
+    alt="Vibrant Infotech"
+    className="brand-logo"
+  />
 
-          <span className="brand-name">
-            Vibrant<span>Infotech</span>
-          </span>
-        </Link>
+  <span className="brand-name">
+    Vibrant<span>Infotech</span>
+  </span>
+</Link>
 
         {/* DESKTOP SEARCH */}
         {!admin && (
@@ -777,52 +884,25 @@ export default function Navbar({ admin = false }) {
           </form>
         )}
 
+        {admin && (
+              <div className="nav-admin-notifications" ref={notificationRef}>
+                <button type="button" className="nav-admin-notification-button" onClick={() => { setAdminNotificationsOpen((open) => !open); closeMobileMenu(); }} aria-label={`Notifications, ${adminUnreadCount} unread`} aria-expanded={adminNotificationsOpen}>
+                  <Bell size={17} /> <span className="nav-admin-notification-label">Notifications</span>
+                  {adminUnreadCount > 0 && <span className="nav-admin-notification-count">{adminUnreadCount > 99 ? "99+" : adminUnreadCount}</span>}
+                </button>
+                {adminNotificationsOpen && <div className="nav-admin-notification-panel">
+                  <div className="nav-admin-notification-head"><strong>Notifications</strong><button type="button" onClick={markAllAdminNotificationsRead} disabled={adminUnreadCount === 0}><CheckCheck size={13} /> Mark all read</button></div>
+                  {adminNotifications.length === 0 ? <div className="nav-admin-notification-empty">No notifications yet.</div> : adminNotifications.map((item) => <button type="button" key={item.id} className={`nav-admin-notification-item ${Number(item.is_read) ? "read" : "unread"}`} onClick={() => openAdminNotification(item)}><span className="nav-admin-notification-dot" /><span className="nav-admin-notification-copy"><strong>{item.title}</strong><span>{item.message}</span><small>{formatAdminNotificationDate(item.created_at)}</small></span></button>)}
+                </div>}
+              </div>
+        )}
+
         {/* DESKTOP ACTIONS */}
         <div className="navbar-actions">
           {admin ? (
-            <>
-              <Link
-                to="/admin/products/add"
-                className={`nav-link ${
-                  location.pathname === "/admin/products/add" ? "active" : ""
-                }`}
-              >
-                <PlusCircle size={17} /> Add Product
-              </Link>
-
-              <Link
-                to="/admin/products"
-                className={`nav-link ${
-                  location.pathname === "/admin/products" ? "active" : ""
-                }`}
-              >
-                <Package size={17} /> View All Products
-              </Link>
-
-              {/* ORDERS LINK */}
-              <Link
-                to="/admin/orders"
-                className={`nav-link ${
-                  location.pathname.startsWith("/admin/orders") ? "active" : ""
-                }`}
-              >
-                <ShoppingBag size={17} /> Orders
-              </Link>
-
-              {/* DELIVERY STAFF LINK */}
-              <Link
-                to="/admin/delivery-staff"
-                className={`nav-link ${
-                  location.pathname === "/admin/delivery-staff" ? "active" : ""
-                }`}
-              >
-                <UserRound size={17} /> Delivery Staff
-              </Link>
-
-              <Link to="/" className="nav-link">
-                <ShoppingBag size={17} /> View Website
-              </Link>
-            </>
+            <Link to="/" className="nav-link">
+              <ShoppingBag size={17} /> View Website
+            </Link>
           ) : (
             <>
               <Link
@@ -893,7 +973,7 @@ export default function Navbar({ admin = false }) {
         <button
           type="button"
           className="mobile-menu-toggle"
-          onClick={() => setMobileMenuOpen((current) => !current)}
+          onClick={() => { setMobileMenuOpen((current) => !current); setAdminNotificationsOpen(false); }}
           aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
           aria-expanded={mobileMenuOpen}
         >
@@ -989,31 +1069,19 @@ export default function Navbar({ admin = false }) {
         </div>
       )}
 
+      {/* ADMIN LINKS: desktop row */}
+      {admin && (
+        <div className="navbar-navigation">
+          <nav className="navbar-nav-links" aria-label="Admin">{adminLinks}</nav>
+        </div>
+      )}
+
       {/* ADMIN MOBILE MENU */}
       {admin && mobileMenuOpen && (
         <div className="mobile-menu">
-          <Link to="/admin/products/add" onClick={closeMobileMenu}>
-            <PlusCircle size={17} /> Add Product
-          </Link>
-
-          <Link to="/admin/products" onClick={closeMobileMenu}>
-            <Package size={17} /> View All Products
-          </Link>
-
-          <Link to="/admin/orders" onClick={closeMobileMenu}>
-            <ShoppingBag size={17} /> Orders
-          </Link>
-
-          <Link to="/admin/delivery-staff" onClick={closeMobileMenu}>
-            <UserRound size={17} /> Delivery Staff
-          </Link>
-
-          <Link to="/admin/cod-collections" onClick={closeMobileMenu}>
-            <Package size={17} /> COD Collections
-          </Link>
-
+          {adminLinks}
           <Link to="/" onClick={closeMobileMenu}>
-            <ShoppingBag size={17} /> View Website
+            <ShoppingBag size={16} /> View Website
           </Link>
         </div>
       )}

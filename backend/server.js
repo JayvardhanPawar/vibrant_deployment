@@ -1,4 +1,4 @@
-
+process.env.TZ = "Asia/Kolkata";
 const express = require("express");
 const cors = require("cors");
 const multer = require("multer");
@@ -26,9 +26,14 @@ app.use(cors({
   optionsSuccessStatus: 204
 }));
 app.use(express.json({ limit: "2mb" }));
+// Central audit logging for successful business mutations. Customer auth routes
+// are excluded inside the middleware because they already write explicit audit events.
+app.use(require("./middleware/auditLogger"));
 app.use("/api/customer", require("./routes/customerAuth"));
 app.use("/api/orders", require("./routes/orders"));
 app.use("/api/delivery", require("./routes/delivery"));
+app.use("/api/reports", require("./routes/reports"));
+
 
 // ================= ADMIN LOGIN =================
 
@@ -158,6 +163,169 @@ function requireAdmin(req, res, next) {
     });
   }
 }
+
+
+
+
+// ================= CENTRAL AUDIT LOGS =================
+// Supports module, action, actor/actor_type, date range and free-text filters.
+app.get("/api/admin/audit-logs", requireAdmin, async (req, res) => {
+  try {
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
+    const offset = (page - 1) * limit;
+
+    const moduleFilter = String(req.query.module || "").trim();
+    const actionFilter = String(req.query.action || "").trim();
+    const actorFilter = String(req.query.actor_type || req.query.actor || "").trim().toLowerCase();
+    const from = String(req.query.from || "").trim();
+    const to = String(req.query.to || "").trim();
+    const search = String(req.query.search || "").trim().slice(0, 150);
+    const entityTypeFilter = String(req.query.entity_type || "").trim().slice(0, 80);
+    const entityIdFilter = String(req.query.entity_id || "").trim().slice(0, 100);
+
+    const validDate = (value) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const date = new Date(`${value}T00:00:00Z`);
+      return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    };
+    if (from && !validDate(from)) return res.status(400).json({ message: "Invalid start date" });
+    if (to && !validDate(to)) return res.status(400).json({ message: "Invalid end date" });
+    if (from && to && from > to) return res.status(400).json({ message: "Start date must be before or equal to end date" });
+
+    const where = [];
+    const values = [];
+    if (moduleFilter && moduleFilter.toLowerCase() !== "all") {
+      where.push("module = ?"); values.push(moduleFilter);
+    }
+    if (actionFilter && actionFilter.toLowerCase() !== "all") {
+      where.push("action = ?"); values.push(actionFilter);
+    }
+    if (actorFilter && !["all", "everyone"].includes(actorFilter)) {
+      where.push("actor_type = ?"); values.push(actorFilter);
+    }
+    if (entityTypeFilter) { where.push("entity_type = ?"); values.push(entityTypeFilter); }
+    if (entityIdFilter) { where.push("entity_id = ?"); values.push(entityIdFilter); }
+    if (from) { where.push("created_at >= ?"); values.push(`${from} 00:00:00`); }
+    if (to) { where.push("created_at < DATE_ADD(?, INTERVAL 1 DAY)"); values.push(`${to} 00:00:00`); }
+    if (search) {
+      where.push("(entity_id LIKE ? OR entity_label LIKE ? OR actor_name LIKE ? OR description LIKE ? OR action LIKE ? OR module LIKE ? OR entity_type LIKE ?)");
+      const term = `%${search}%`; values.push(term, term, term, term, term, term, term);
+    }
+
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const [[countRow]] = await db.query(`SELECT COUNT(*) AS total FROM audit_logs ${clause}`, values);
+    const [logs] = await db.query(
+      `SELECT id, module, entity_type, entity_id, entity_label, action, actor_type, actor_id, actor_name, description, old_values, new_values, metadata, ip_address, request_id, created_at
+       FROM audit_logs ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      [...values, limit, offset]
+    );
+
+    // Filter choices are loaded independently of the active filters, so changing
+    // one filter never removes the other available choices from its dropdown.
+    const [moduleRows] = await db.query("SELECT DISTINCT module FROM audit_logs WHERE module IS NOT NULL AND module <> '' ORDER BY module ASC");
+    const [actionRows] = await db.query("SELECT DISTINCT action FROM audit_logs WHERE action IS NOT NULL AND action <> '' ORDER BY action ASC");
+
+    const total = Number(countRow?.total || 0);
+    const pages = Math.max(1, Math.ceil(total / limit));
+    const parsedLogs = logs.map((log) => ({
+      ...log,
+      old_values: parseJson(log.old_values, log.old_values),
+      new_values: parseJson(log.new_values, log.new_values),
+      metadata: parseJson(log.metadata, log.metadata)
+    }));
+
+    return res.json({
+      success: true,
+      logs: parsedLogs,
+      total,
+      page,
+      limit,
+      pages,
+      modules: moduleRows.map((row) => row.module),
+      actions: actionRows.map((row) => row.action),
+      // Keep the nested shape too for compatibility with clients already using it.
+      pagination: { page, limit, total, totalPages: pages }
+    });
+  } catch (error) {
+    console.error("Load audit logs error:", error);
+    return res.status(500).json({ message: "Unable to load audit logs. Check the audit_logs table and database migration." });
+  }
+});
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// ================= ADMIN NOTIFICATIONS =================
+
+app.get("/api/admin/notifications", requireAdmin, async (req, res) => {
+  try {
+    const [notifications] = await db.query(
+      `SELECT id, event_type, title, message, reference_type, reference_id,
+              is_read, created_at
+       FROM admin_notifications
+       WHERE admin_id = ?
+       ORDER BY id DESC
+       LIMIT 40`,
+      [req.admin.id]
+    );
+    const [counts] = await db.query(
+      `SELECT COUNT(*) AS unread_count
+       FROM admin_notifications
+       WHERE admin_id = ? AND is_read = 0`,
+      [req.admin.id]
+    );
+    return res.json({ success: true, notifications, unread_count: Number(counts[0]?.unread_count || 0) });
+  } catch (error) {
+    console.error("Load admin notifications error:", error);
+    return res.status(500).json({ message: "Unable to load notifications. Run the admin notifications migration first." });
+  }
+});
+
+app.patch("/api/admin/notifications/:id/read", requireAdmin, async (req, res) => {
+  const notificationId = Number(req.params.id);
+  if (!Number.isSafeInteger(notificationId) || notificationId <= 0) {
+    return res.status(400).json({ message: "Invalid notification ID" });
+  }
+  try {
+    const [result] = await db.query(
+      `UPDATE admin_notifications
+       SET is_read = 1, read_at = COALESCE(read_at, NOW())
+       WHERE id = ? AND admin_id = ?`,
+      [notificationId, req.admin.id]
+    );
+    if (!result.affectedRows) return res.status(404).json({ message: "Notification not found" });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("Mark admin notification read error:", error);
+    return res.status(500).json({ message: "Unable to update notification" });
+  }
+});
+
+app.patch("/api/admin/notifications/read-all", requireAdmin, async (req, res) => {
+  try {
+    await db.query(
+      `UPDATE admin_notifications
+       SET is_read = 1, read_at = COALESCE(read_at, NOW())
+       WHERE admin_id = ? AND is_read = 0`,
+      [req.admin.id]
+    );
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("Mark all admin notifications read error:", error);
+    return res.status(500).json({ message: "Unable to update notifications" });
+  }
+});
 
 // ================= JSON HELPERS =================
 
@@ -336,7 +504,8 @@ app.get("/api/products", async (req, res) => {
     const [products] = await db.query(`
       SELECT id, name, description, price, image_type, created_at,
              category, brand, model, sku, mrp, stock_quantity, delivery_charge,
-             warranty, specifications
+             warranty, specifications, refund_enabled, replacement_enabled,
+             refund_days, replacement_days
       FROM products
       WHERE is_published = 1
       ORDER BY id DESC
@@ -360,7 +529,8 @@ app.get("/api/admin/products", requireAdmin, async (req, res) => {
     const [products] = await db.query(`
       SELECT id, name, description, price, image_type, created_at,
              category, brand, model, sku, mrp, stock_quantity, delivery_charge,
-             warranty, specifications, is_published
+             warranty, specifications, refund_enabled, replacement_enabled,
+             refund_days, replacement_days, is_published
       FROM products
       ORDER BY id DESC
     `);
@@ -383,7 +553,8 @@ app.get("/api/products/:id", async (req, res) => {
     const [rows] = await db.query(
       `SELECT id, name, description, price, image_type, created_at,
               category, brand, model, sku, mrp, stock_quantity, delivery_charge,
-              warranty, specifications
+              warranty, specifications, refund_enabled, replacement_enabled,
+              refund_days, replacement_days
        FROM products
        WHERE id = ? AND is_published = 1`,
       [req.params.id]
@@ -456,7 +627,8 @@ app.post("/api/products", requireAdmin, upload.single("image"), async (req, res)
   try {
     const {
       name, description, price, category, brand, model, sku,
-      mrp, stock_quantity, warranty, delivery_charge
+      mrp, stock_quantity, warranty, delivery_charge,
+      refund_enabled, replacement_enabled, refund_days, replacement_days
     } = req.body;
 
     if (
@@ -513,12 +685,22 @@ app.post("/api/products", requireAdmin, upload.single("image"), async (req, res)
       });
     }
 
+    const refundEnabledValue = ["1", "true", "on"].includes(String(refund_enabled).toLowerCase()) ? 1 : 0;
+    const replacementEnabledValue = ["1", "true", "on"].includes(String(replacement_enabled).toLowerCase()) ? 1 : 0;
+    const refundDaysValue = Number.parseInt(refund_days || "7", 10);
+    const replacementDaysValue = Number.parseInt(replacement_days || "7", 10);
+    if (!Number.isInteger(refundDaysValue) || refundDaysValue < 0 || refundDaysValue > 365 ||
+        !Number.isInteger(replacementDaysValue) || replacementDaysValue < 0 || replacementDaysValue > 365) {
+      return res.status(400).json({ message: "Refund and replacement periods must be between 0 and 365 days." });
+    }
+
     const [result] = await db.query(
       `INSERT INTO products
        (name, description, price, image_data, image_type,
         category, brand, model, sku, mrp, stock_quantity, delivery_charge,
-        warranty, specifications)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        warranty, specifications, refund_enabled, replacement_enabled,
+        refund_days, replacement_days)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         name.trim(),
         description || "",
@@ -533,7 +715,11 @@ app.post("/api/products", requireAdmin, upload.single("image"), async (req, res)
         stockValue,
         deliveryChargeValue,
         warranty || null,
-        JSON.stringify({ sections })
+        JSON.stringify({ sections }),
+        refundEnabledValue,
+        replacementEnabledValue,
+        refundDaysValue,
+        replacementDaysValue
       ]
     );
 
@@ -559,7 +745,8 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
   try {
     const {
       name, description, price, category, brand, model, sku,
-      mrp, stock_quantity, warranty, delivery_charge
+      mrp, stock_quantity, warranty, delivery_charge,
+      refund_enabled, replacement_enabled, refund_days, replacement_days
     } = req.body;
 
     if (
@@ -610,6 +797,15 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
       });
     }
 
+    const refundEnabledValue = ["1", "true", "on"].includes(String(refund_enabled).toLowerCase()) ? 1 : 0;
+    const replacementEnabledValue = ["1", "true", "on"].includes(String(replacement_enabled).toLowerCase()) ? 1 : 0;
+    const refundDaysValue = Number.parseInt(refund_days || "7", 10);
+    const replacementDaysValue = Number.parseInt(replacement_days || "7", 10);
+    if (!Number.isInteger(refundDaysValue) || refundDaysValue < 0 || refundDaysValue > 365 ||
+        !Number.isInteger(replacementDaysValue) || replacementDaysValue < 0 || replacementDaysValue > 365) {
+      return res.status(400).json({ message: "Refund and replacement periods must be between 0 and 365 days." });
+    }
+
     const [existing] = await db.query(
       "SELECT id FROM products WHERE id = ?",
       [req.params.id]
@@ -633,7 +829,11 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
       stockValue,
       deliveryChargeValue,
       warranty || null,
-      JSON.stringify({ sections })
+      JSON.stringify({ sections }),
+      refundEnabledValue,
+      replacementEnabledValue,
+      refundDaysValue,
+      replacementDaysValue
     ];
 
     let sql = `UPDATE products SET
@@ -648,7 +848,11 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
       stock_quantity = ?,
       delivery_charge = ?,
       warranty = ?,
-      specifications = ?`;
+      specifications = ?,
+      refund_enabled = ?,
+      replacement_enabled = ?,
+      refund_days = ?,
+      replacement_days = ?`;
 
     if (req.file) {
       sql += ", image_data = ?, image_type = ?";

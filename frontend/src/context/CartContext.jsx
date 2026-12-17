@@ -35,7 +35,11 @@ export function CartProvider({ children }) {
 
         return current.map((item) =>
           String(item.id) === productId
-            ? { ...item, quantity: item.quantity + 1 }
+            ? {
+                ...item,
+                quantity: item.quantity + 1,
+                delivery_charge: Number(product.delivery_charge || item.delivery_charge || 0),
+              }
             : item
         );
       }
@@ -50,6 +54,7 @@ export function CartProvider({ children }) {
           id: product.id,
           name: product.name,
           price: Number(product.price || 0),
+          delivery_charge: Number(product.delivery_charge || 0),
           image_type: product.image_type || null,
           stock_quantity: Number(product.stock_quantity || 0),
           quantity: 1,
@@ -99,12 +104,19 @@ export function CartProvider({ children }) {
     0
   );
 
+  const cartDeliveryTotal = cart.reduce(
+    (total, item) =>
+      total + Number(item.delivery_charge || 0) * Number(item.quantity || 0),
+    0
+  );
+
   return (
     <CartContext.Provider
       value={{
         cart,
         cartCount,
         cartTotal,
+        cartDeliveryTotal,
         addToCart,
         updateQuantity,
         removeFromCart,

@@ -1,3 +1,4 @@
+
 const mysql = require("mysql2/promise");
 require("dotenv").config();
 
@@ -7,8 +8,20 @@ const pool = mysql.createPool({
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
+
+  timezone: "+05:30",
+
   waitForConnections: true,
   connectionLimit: 10,
+});
+
+// Set the MySQL session timezone for every new connection.
+pool.on("connection", (connection) => {
+  connection.query("SET time_zone = '+05:30'", (error) => {
+    if (error) {
+      console.error("Failed to set MySQL session timezone:", error);
+    }
+  });
 });
 
 module.exports = pool;

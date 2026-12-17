@@ -9,7 +9,7 @@ const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFract
 
 export default function Checkout() {
   const navigate = useNavigate();
-  const { cart, cartTotal, clearCart } = useCart();
+  const { cart, cartTotal, cartDeliveryTotal, clearCart } = useCart();
   const [addresses, setAddresses] = useState([]);
   const [addressId, setAddressId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cod");
@@ -78,10 +78,9 @@ export default function Checkout() {
             <h2>Order request received</h2>
             <p>Your order number is <strong>{success.order_number}</strong>.</p>
             <p>Items subtotal: <strong>{money(success.subtotal)}</strong></p>
-            <p>Shipping: <strong>To be confirmed by our team</strong></p>
-            <p>{success.payment_method === "cod"
-              ? "Your COD request is recorded. Our team will confirm the delivery charge and order."
-              : "Your order is recorded. We will confirm the delivery charge and then provide the secure online payment step."}</p>
+            <p>Delivery charges: <strong>{money(success.shipping_charge)}</strong></p>
+            <p>Order total: <strong>{money(success.total_amount)}</strong></p>
+            <p>Your order has been placed with the delivery charge calculated from the products in your cart.</p>
             <button onClick={() => navigate("/account/orders")} style={buttonStyle}>View my orders</button>
             <Link to="/products" style={{ marginLeft: 16, color: "#a31324" }}>Continue shopping</Link>
           </section>
@@ -119,7 +118,12 @@ export default function Checkout() {
               <h2>Order summary</h2>
               {cart.map((item) => (
                 <div key={item.id} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "10px 0", borderBottom: "1px solid #f0e1e3" }}>
-                  <span>{item.name} × {item.quantity}</span>
+                  <span>
+                    {item.name} × {item.quantity}
+                    <small style={{ display: "block", color: "#795c60", marginTop: 4 }}>
+                      Delivery: {money(item.delivery_charge)} × {item.quantity}
+                    </small>
+                  </span>
                   <strong>{money(item.price * item.quantity)}</strong>
                 </div>
               ))}
@@ -127,9 +131,14 @@ export default function Checkout() {
                 <span>Subtotal</span><strong>{money(cartTotal)}</strong>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10 }}>
-                <span>Shipping</span><strong>To be confirmed</strong>
+                <span>Delivery charges</span><strong>{money(cartDeliveryTotal)}</strong>
               </div>
-              <p style={{ fontSize: 12, color: "#795c60" }}>Final payable total will be shared after shipping calculation.</p>
+              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, paddingTop: 12, borderTop: "1px solid #f0e1e3", fontSize: 17 }}>
+                <strong>Estimated total</strong><strong>{money(cartTotal + cartDeliveryTotal)}</strong>
+              </div>
+              <p style={{ fontSize: 12, color: "#795c60" }}>
+                Delivery is calculated as each product's delivery charge multiplied by its quantity.
+              </p>
               {error && <p role="alert" style={{ color: "#b42332" }}>{error}</p>}
               <button disabled={placing || !addresses.length} type="submit" style={{ ...buttonStyle, width: "100%", opacity: placing || !addresses.length ? .6 : 1 }}>
                 {placing ? "Placing order…" : "Place order"}

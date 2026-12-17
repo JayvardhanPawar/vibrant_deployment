@@ -18,17 +18,49 @@ export default function Home() {
 
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
-    const selected = categories.find((c) => c.name === activeCategory);
+
+    // Map Home page groups to the category values saved in Admin Dashboard.
+    const categoryMap = {
+      Printers: ["Printers"],
+      "Ink & Toner": ["Ink Cartridges", "Toner Cartridges"],
+      "Cartridges & Drums": [
+        "Ink Cartridges",
+        "Toner Cartridges",
+        "Drum Units",
+      ],
+      Accessories: [
+        "Printer Parts",
+        "Printer Accessories",
+        "Labels & Ribbons",
+      ],
+    };
+
+    const selectedCategories = categoryMap[activeCategory];
 
     return products.filter((product) => {
-      const searchableText = [product.name, product.description, product.brand, product.model]
+      const searchableText = [
+        product.name,
+        product.description,
+        product.brand,
+        product.model,
+        product.category,
+      ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
 
       const matchesSearch = !query || searchableText.includes(query);
+
+      const productCategory = String(product.category || "")
+        .trim()
+        .toLowerCase();
+
       const matchesCategory =
-        !selected || selected.keywords.some((k) => searchableText.includes(k));
+        activeCategory === "All" ||
+        !selectedCategories ||
+        selectedCategories.some(
+          (category) => category.toLowerCase() === productCategory
+        );
 
       return matchesSearch && matchesCategory;
     });

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import Navbar from "../components/Navbar";
+import Loader from "../components/Loader";
 import { apiRequest, API_URL } from "../services/api";
 import { useCart } from "../context/CartContext";
 
@@ -27,8 +28,10 @@ const css = `
   --muted: #7c5b5f;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   min-height: 100vh;
-  background: linear-gradient(180deg, #fff6f6 0%, #ffffff 420px);
+  background: radial-gradient(900px 420px at 100% -80px, rgba(225, 29, 46, 0.07), transparent 70%), #fffafa;
   color: var(--ink);
+  font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
 }
 .product-detail-page *,
 .product-detail-page *::before,
@@ -38,7 +41,7 @@ const css = `
 .product-detail-page .pd-container {
   display: block;
   width: 100%;
-  max-width: 1250px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 30px 24px 70px;
 }
@@ -49,9 +52,14 @@ const css = `
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  margin-bottom: 26px;
+  margin-bottom: 20px;
+  padding: 13px 20px;
+  background: #ffffff;
+  border: 1px solid var(--red-line);
+  border-radius: 16px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
   animation: pd-rise 0.6s var(--ease) both;
 }
 .product-detail-page .pd-breadcrumb a {
@@ -71,20 +79,20 @@ const css = `
 /* ---------- Main overview ---------- */
 .product-detail-page .pd-main {
   position: relative;
-  overflow: hidden;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 55px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 44px;
   align-items: start;
   padding: 32px;
   background: #ffffff;
   border: 1px solid var(--red-line);
-  border-top: 3px solid var(--red-1);
-  border-radius: 26px;
-  box-shadow: 0 30px 60px -40px rgba(179, 18, 31, 0.6);
+  border-radius: 24px;
+  box-shadow: 0 26px 44px -36px rgba(122, 11, 20, 0.55);
   animation: pd-rise 0.8s var(--ease) 0.05s both;
 }
 .product-detail-page .pd-gallery {
+  position: sticky;
+  top: 24px;
   animation: pd-slide-right 0.9s var(--ease) 0.15s both;
 }
 .product-detail-page .pd-main-image {
@@ -169,32 +177,62 @@ const css = `
   font-size: 13px;
 }
 
-/* price */
+/* price: same red banner as the dashboard header */
 .product-detail-page .pd-price-block {
-  margin: 24px 0 16px;
-  padding: 16px 20px;
-  background: #fff6f6;
-  border: 1px solid #f7d9dc;
-  border-radius: 18px;
+  position: relative;
+  overflow: hidden;
+  margin: 22px 0 16px;
+  padding: 22px 24px;
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--red-1) 0%, var(--red-2) 55%, var(--red-3) 100%);
+  border-radius: 20px;
+  box-shadow: 0 28px 44px -30px rgba(122, 11, 20, 0.85);
+}
+.product-detail-page .pd-price-block::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 40px 40px;
+  -webkit-mask-image: radial-gradient(ellipse at 90% 50%, #000 0%, transparent 70%);
+  mask-image: radial-gradient(ellipse at 90% 50%, #000 0%, transparent 70%);
+  pointer-events: none;
+}
+.product-detail-page .pd-price-block > * {
+  position: relative;
+}
+.product-detail-page .pd-price-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
 }
 .product-detail-page .pd-price {
-  color: var(--red-1);
-  font-size: 36px;
+  font-size: 38px;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
 }
 .product-detail-page .pd-mrp {
-  margin-top: 5px;
-  color: var(--muted);
-  font-size: 14px;
+  font-size: 15px;
+  opacity: 0.8;
 }
 .product-detail-page .pd-mrp span {
   text-decoration: line-through;
 }
+.product-detail-page .pd-off {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--red-2);
+  font-size: 12.5px;
+  font-weight: 800;
+}
 .product-detail-page .pd-price-block small {
   display: block;
   margin-top: 7px;
-  color: #a98d91;
+  opacity: 0.85;
 }
 
 /* stock */
@@ -244,14 +282,16 @@ const css = `
 /* highlights */
 .product-detail-page .pd-highlights {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
   margin: 24px 0;
 }
 .product-detail-page .pd-highlights > div {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 14px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
   color: var(--red-1);
   background: #ffffff;
   border: 1px solid #f7e1e3;
@@ -260,7 +300,7 @@ const css = `
     background 0.3s ease, box-shadow 0.35s var(--ease);
 }
 .product-detail-page .pd-highlights > div:hover {
-  transform: translateX(6px);
+  transform: translateY(-4px);
   background: #fff6f6;
   border-color: #f0b8bd;
   box-shadow: 0 14px 26px -20px rgba(179, 18, 31, 0.7);
@@ -417,6 +457,7 @@ const css = `
   gap: 22px;
 }
 .product-detail-page .pd-spec-card {
+  position: relative;
   overflow: hidden;
   padding: 22px;
   background: #ffffff;
@@ -427,6 +468,15 @@ const css = `
   opacity: 0;
   animation: pd-rise 0.7s var(--ease) forwards;
   transition: translate 0.45s var(--ease), box-shadow 0.45s var(--ease), border-color 0.3s ease;
+}
+.product-detail-page .pd-spec-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 5px;
+  background: linear-gradient(180deg, var(--red-1), var(--red-3));
 }
 .product-detail-page .pd-spec-card:nth-child(1) { animation-delay: 0.10s; }
 .product-detail-page .pd-spec-card:nth-child(2) { animation-delay: 0.18s; }
@@ -532,7 +582,7 @@ const css = `
 .product-detail-page .pd-related-card:hover img {
   transform: scale(1.07);
 }
-.product-detail-page .pd-related-card > div {
+.product-detail-page .pd-related-card > div:last-child {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -574,15 +624,6 @@ const css = `
   margin: 0;
   font-size: 14px;
 }
-.product-detail-page .pd-loader {
-  width: 40px;
-  height: 40px;
-  border: 3px solid #f7d4d7;
-  border-top-color: var(--red-1);
-  border-radius: 50%;
-  animation: pd-spin 0.8s linear infinite;
-}
-
 /* ---------- Footer ---------- */
 .product-detail-page .pd-footer {
   padding: 32px 20px;
@@ -628,10 +669,6 @@ const css = `
   60%  { transform: scale(1.3); }
   100% { transform: scale(1); }
 }
-@keyframes pd-spin {
-  to { transform: rotate(360deg); }
-}
-
 /* ---------- Focus ---------- */
 .product-detail-page a:focus-visible,
 .product-detail-page button:focus-visible {
@@ -641,6 +678,9 @@ const css = `
 
 /* ---------- Responsive ---------- */
 @media (max-width: 850px) {
+  .product-detail-page .pd-gallery {
+    position: static;
+  }
   .product-detail-page .pd-main {
     grid-template-columns: 1fr;
     gap: 30px;
@@ -705,6 +745,43 @@ const money = (value) =>
   `₹${Number(value || 0).toLocaleString("en-IN", {
     maximumFractionDigits: 2,
   })}`;
+
+function getSpecificationSections(specifications) {
+  if (!specifications) return [];
+
+  let parsed = specifications;
+
+  // The API may return specifications as JSON text or an already-parsed value.
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return [];
+    }
+  }
+
+  // Support both the current { sections: [...] } shape and legacy [...] arrays.
+  const sections = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed.sections)
+      ? parsed.sections
+      : [];
+
+  return sections
+    .filter((section) => section && typeof section === "object")
+    .map((section, index) => ({
+      title: String(section.title || `Specifications ${index + 1}`),
+      fields: Array.isArray(section.fields)
+        ? section.fields.filter(
+            (field) =>
+              field &&
+              typeof field === "object" &&
+              String(field.label || "").trim()
+          )
+        : [],
+    }))
+    .filter((section) => section.fields.length > 0);
+}
 
 function displayValue(field) {
   const value = field.value;
@@ -804,10 +881,7 @@ export default function ProductDetail() {
       <div className="product-detail-page">
         <style>{css}</style>
         <Navbar />
-        <div className="pd-state">
-          <span className="pd-loader" />
-          <p>Loading product details...</p>
-        </div>
+        <Loader text="Loading product details..." />
       </div>
     );
   }
@@ -829,12 +903,14 @@ export default function ProductDetail() {
     );
   }
 
-  const specifications = Array.isArray(product.specifications?.sections)
-    ? product.specifications.sections
-    : [];
+  const specifications = getSpecificationSections(product.specifications);
 
   const imageUrl = `${API_URL}/products/${product.id}/image`;
   const inStock = Number(product.stock_quantity || 0) > 0;
+  const discount =
+    Number(product.mrp) > Number(product.price)
+      ? Math.round((1 - Number(product.price) / Number(product.mrp)) * 100)
+      : 0;
 
   return (
     <div className="product-detail-page">
@@ -865,7 +941,10 @@ export default function ProductDetail() {
                 />
               ) : null}
 
-              <div className="pd-image-fallback">
+              <div
+                className="pd-image-fallback"
+                style={product.image_type ? undefined : { display: "flex" }}
+              >
                 <ImageOff size={45} />
                 <span>Image unavailable</span>
               </div>
@@ -900,16 +979,31 @@ export default function ProductDetail() {
             )}
 
             <div className="pd-price-block">
-              <div className="pd-price">{money(product.price)}</div>
+              <div className="pd-price-row">
+                <div className="pd-price">{money(product.price)}</div>
 
-              {product.mrp &&
-                Number(product.mrp) > Number(product.price) && (
+                {Number(product.mrp) > Number(product.price) && (
                   <div className="pd-mrp">
                     MRP: <span>{money(product.mrp)}</span>
                   </div>
                 )}
 
+                {discount > 0 && <span className="pd-off">{discount}% off</span>}
+              </div>
+
               <small>Inclusive of applicable taxes</small>
+            </div>
+
+            <div className="pd-policy" style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 10 }}>
+              {Number(product.refund_enabled) === 1 && (
+                <span className="pd-policy-item">Refund available within {Number(product.refund_days ?? 7)} days of delivery</span>
+              )}
+              {Number(product.replacement_enabled) === 1 && (
+                <span className="pd-policy-item">Replacement available within {Number(product.replacement_days ?? 7)} days of delivery</span>
+              )}
+              {Number(product.refund_enabled) !== 1 && Number(product.replacement_enabled) !== 1 && (
+                <span className="pd-policy-item">No return or replacement available</span>
+              )}
             </div>
 
             <div
@@ -938,6 +1032,18 @@ export default function ProductDetail() {
             )}
 
             <div className="pd-highlights">
+              <div>
+                <Truck size={21} />
+                <span>
+                  <strong>Delivery charge</strong>
+                  <small>
+                    {Number(product.delivery_charge || 0) > 0
+                      ? money(product.delivery_charge) + " per unit"
+                      : "Free delivery"}
+                  </small>
+                </span>
+              </div>
+
               {product.warranty && (
                 <div>
                   <ShieldCheck size={21} />
@@ -956,13 +1062,6 @@ export default function ProductDetail() {
                 </span>
               </div>
 
-              <div>
-                <Truck size={21} />
-                <span>
-                  <strong>Delivery support</strong>
-                  <small>Contact store for delivery details</small>
-                </span>
-              </div>
             </div>
 
             {/* CART ACTIONS */}
@@ -1064,7 +1163,7 @@ export default function ProductDetail() {
 
       <footer className="pd-footer">
         <Link to="/">
-          PRINT<span>STORE</span>
+        Vibrant<span>Infotech</span>
         </Link>
         <p>Your destination for printers and printing supplies.</p>
       </footer>

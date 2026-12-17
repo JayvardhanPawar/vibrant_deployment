@@ -543,6 +543,7 @@ export default function CartPage() {
     cart,
     cartCount,
     cartTotal,
+    cartDeliveryTotal,
     updateQuantity,
     removeFromCart,
   } = useCart();
@@ -609,6 +610,10 @@ export default function CartPage() {
                       {item.stock_quantity} available
                     </span>
 
+                    <span className="cart-item-stock">
+                      Delivery: {money(item.delivery_charge)} per unit
+                    </span>
+
                     <div className="cart-item-controls">
                       <div className="cart-quantity">
                         <button
@@ -663,21 +668,27 @@ export default function CartPage() {
               </div>
 
               <div className="cart-summary-row">
-                <span>Delivery</span>
-                <strong>Calculated later</strong>
+                <span>Delivery charges</span>
+                <strong>{money(cartDeliveryTotal)}</strong>
               </div>
 
               <div className="cart-summary-divider" />
 
-              <div className="cart-summary-total">
+              <div className="cart-summary-row">
                 <span>Subtotal</span>
-                {/* key restarts the pop animation whenever the total changes */}
-                <strong key={cartTotal}>{money(cartTotal)}</strong>
+                <strong>{money(cartTotal)}</strong>
+              </div>
+
+              <div className="cart-summary-total">
+                <span>Estimated total</span>
+                <strong key={cartTotal + cartDeliveryTotal}>
+                  {money(cartTotal + cartDeliveryTotal)}
+                </strong>
               </div>
 
               <p className="cart-summary-note">
-                Delivery charges and final order details will be confirmed
-                during checkout.
+                Delivery charges are calculated from each product's delivery
+                charge multiplied by its quantity.
               </p>
 
               <Link to="/checkout" className="cart-checkout-btn">

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { User, Mail, Phone, Lock, UserPlus } from "lucide-react";
+import { User, Mail, Phone, Lock, UserPlus, AlertCircle } from "lucide-react";
 import Navbar from "../components/Navbar";
-import { customerApiRequest, saveCustomerSession } from "../services/customerApi";
+import { customerApiRequest } from "../services/customerApi";
 
 const css = `
 .customer-auth-page {
@@ -184,17 +184,51 @@ const css = `
   color: #b48a8f;
 }
 
-.customer-auth-page .error-message {
-  margin: 16px 0 0;
-  padding: 11px 14px;
+/* ---------- Validation: per-field errors ---------- */
+.customer-auth-page .customer-input.has-error {
+  color: var(--red-1);
+  background: #fff1f2;
+  border-color: var(--red-1);
+}
+.customer-auth-page form > p.field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 7px 2px 0;
+  color: var(--red-2);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  opacity: 1;
+  animation: au-fade 0.25s ease both;
+}
+.customer-auth-page .field-error svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+/* ---------- Validation: summary banner (stays until user edits) ---------- */
+.customer-auth-page form > p.error-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 12px 14px;
   color: var(--red-3);
   background: #fff1f2;
   border: 1px solid #f0a0a8;
   border-left: 4px solid var(--red-1);
   border-radius: 12px;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
+  line-height: 1.45;
+  opacity: 1;
   animation: au-shake 0.45s ease both;
+}
+.customer-auth-page .error-message svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--red-1);
 }
 
 /* ---------- Button ---------- */
@@ -286,6 +320,10 @@ const css = `
   from { opacity: 0; transform: translateY(14px); }
   to   { opacity: 1; transform: none; }
 }
+@keyframes au-fade {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: none; }
+}
 @keyframes au-float {
   0%, 100% { transform: translateY(0); }
   50%      { transform: translateY(-6px); }
@@ -306,7 +344,7 @@ const css = `
   0%   { opacity: 0; transform: translateX(-8px); }
   30%  { opacity: 1; transform: translateX(7px); }
   60%  { transform: translateX(-4px); }
-  100% { transform: none; }
+  100% { opacity: 1; transform: none; }
 }
 @keyframes au-spin {
   to { transform: rotate(360deg); }
@@ -342,6 +380,9 @@ const css = `
 }
 `;
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MOBILE_REGEX = /^[0-9+\-\s()]{7,20}$/;
+
 export default function CustomerRegister() {
   const navigate = useNavigate();
 
@@ -354,39 +395,110 @@ export default function CustomerRegister() {
   });
 
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
   function handleChange(event) {
-    setForm({
-      ...form,
-      [event.target.name]: event.target.value
-    });
+    const { name, value } = event.target;
+
+    setForm((prev) => ({ ...prev, [name]: value }));
+
+    // Clear this field's error and the banner as soon as the user edits
+    setFieldErrors((prev) => ({ ...prev, [name]: "" }));
+    setError("");
+  }
+
+  function validate() {
+    const errors = {};
+    const email = form.email.trim().toLowerCase();
+    const mobile = form.mobile.trim();
+
+    if (!form.full_name.trim()) {
+      errors.full_name = "Please enter your full name.";
+    }
+
+    if (!email) {
+      errors.email = "Email address is required.";
+    } else if (!EMAIL_REGEX.test(email)) {
+      errors.email = "Enter a valid email address, e.g. name@example.com.";
+    } else if (email.length > 190) {
+      errors.email = "Email address is too long (maximum 190 characters).";
+    }
+
+    if (mobile && !MOBILE_REGEX.test(mobile)) {
+      errors.mobile = "Enter a valid mobile number (7 to 20 digits).";
+    }
+
+    if (!form.password) {
+      errors.password = "Please create a password.";
+    } else if (form.password.length < 8) {
+      errors.password = `Password must be at least 8 characters (you have ${form.password.length}).`;
+    }
+
+    if (!form.confirm_password) {
+      errors.confirm_password = "Please re-enter your password.";
+    } else if (form.password !== form.confirm_password) {
+      errors.confirm_password = "Passwords do not match.";
+    }
+
+    return errors;
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     setError("");
 
-    if (form.password !== form.confirm_password) {
-      setError("Passwords do not match");
+    const errors = validate();
+    setFieldErrors(errors);
+
+    const firstInvalid = Object.keys(errors)[0];
+    if (firstInvalid) {
+      setError("Please fix the highlighted fields below.");
+      document.querySelector(`.customer-auth-page [name="${firstInvalid}"]`)?.focus();
       return;
     }
 
     setLoading(true);
 
     try {
-      const data = await customerApiRequest("/customer/register", {
+      await customerApiRequest("/customer/register", {
         method: "POST",
-        body: JSON.stringify(form)
+        body: JSON.stringify({
+          ...form,
+          full_name: form.full_name.trim(),
+          email: form.email.trim().toLowerCase(),
+          mobile: form.mobile.trim()
+        })
       });
 
-      saveCustomerSession(null, data.customer);
-      navigate("/account");
+      // Send the user to the login page after successful registration
+      navigate("/customerlogin", {
+        state: { message: "Account created successfully. Please log in." }
+      });
     } catch (err) {
-      setError(err.message);
+      const message = err.message || "Unable to create account. Please try again.";
+
+      // Show server errors next to the matching field when we can tell
+      if (/e-?mail/i.test(message)) {
+        setFieldErrors({ email: message });
+      } else if (/mobile|phone/i.test(message)) {
+        setFieldErrors({ mobile: message });
+      }
+
+      setError(message);
     } finally {
       setLoading(false);
     }
+  }
+
+  function FieldError({ name }) {
+    if (!fieldErrors[name]) return null;
+    return (
+      <p id={`${name}-error`} className="field-error" role="alert">
+        <AlertCircle size={14} />
+        <span>{fieldErrors[name]}</span>
+      </p>
+    );
   }
 
   return (
@@ -404,75 +516,107 @@ export default function CustomerRegister() {
             Sign up to shop printers, supplies and accessories.
           </p>
 
-          <form onSubmit={handleSubmit}>
-            <label>Full name</label>
-            <div className="customer-input">
+          <form onSubmit={handleSubmit} noValidate>
+            <label htmlFor="full_name">Full name</label>
+            <div className={`customer-input ${fieldErrors.full_name ? "has-error" : ""}`}>
               <User size={18} />
               <input
+                id="full_name"
                 name="full_name"
                 placeholder="Enter your full name"
                 value={form.full_name}
                 onChange={handleChange}
-                required
                 maxLength={150}
+                autoComplete="name"
+                aria-invalid={!!fieldErrors.full_name}
+                aria-describedby={fieldErrors.full_name ? "full_name-error" : undefined}
               />
             </div>
+            <FieldError name="full_name" />
 
-            <label>Email address</label>
-            <div className="customer-input">
+            <label htmlFor="email">
+              Email address <span>(Required)</span>
+            </label>
+            <div className={`customer-input ${fieldErrors.email ? "has-error" : ""}`}>
               <Mail size={18} />
               <input
+                id="email"
                 type="email"
                 name="email"
                 placeholder="you@example.com"
                 value={form.email}
                 onChange={handleChange}
-                required
                 maxLength={190}
+                autoComplete="email"
+                inputMode="email"
+                aria-invalid={!!fieldErrors.email}
+                aria-describedby={fieldErrors.email ? "email-error" : undefined}
               />
             </div>
+            <FieldError name="email" />
 
-            <label>Mobile number <span>(Optional)</span></label>
-            <div className="customer-input">
+            <label htmlFor="mobile">
+              Mobile number <span>(Optional)</span>
+            </label>
+            <div className={`customer-input ${fieldErrors.mobile ? "has-error" : ""}`}>
               <Phone size={18} />
               <input
+                id="mobile"
                 type="tel"
                 name="mobile"
                 placeholder="Enter mobile number"
                 value={form.mobile}
                 onChange={handleChange}
                 maxLength={20}
+                autoComplete="tel"
+                aria-invalid={!!fieldErrors.mobile}
+                aria-describedby={fieldErrors.mobile ? "mobile-error" : undefined}
               />
             </div>
+            <FieldError name="mobile" />
 
-            <label>Password</label>
-            <div className="customer-input">
+            <label htmlFor="password">Password</label>
+            <div className={`customer-input ${fieldErrors.password ? "has-error" : ""}`}>
               <Lock size={18} />
               <input
+                id="password"
                 type="password"
                 name="password"
                 placeholder="Minimum 8 characters"
                 value={form.password}
                 onChange={handleChange}
-                required
-                minLength={8}
+                autoComplete="new-password"
+                aria-invalid={!!fieldErrors.password}
+                aria-describedby={fieldErrors.password ? "password-error" : undefined}
               />
             </div>
+            <FieldError name="password" />
 
-            <label>Confirm password</label>
-            <div className="customer-input">
+            <label htmlFor="confirm_password">Confirm password</label>
+            <div className={`customer-input ${fieldErrors.confirm_password ? "has-error" : ""}`}>
               <Lock size={18} />
               <input
+                id="confirm_password"
                 type="password"
                 name="confirm_password"
                 placeholder="Re-enter your password"
                 value={form.confirm_password}
                 onChange={handleChange}
-                required
+                autoComplete="new-password"
+                aria-invalid={!!fieldErrors.confirm_password}
+                aria-describedby={
+                  fieldErrors.confirm_password ? "confirm_password-error" : undefined
+                }
               />
             </div>
+            <FieldError name="confirm_password" />
 
-            {error && <p className="error-message">{error}</p>}
+            {error && (
+              <p className="error-message" role="alert">
+                <AlertCircle size={18} />
+                <span>{error}</span>
+              </p>
+            )}
 
             <button className="customer-primary-btn" disabled={loading}>
               {loading ? "Creating account..." : "Create account"}
@@ -480,7 +624,7 @@ export default function CustomerRegister() {
           </form>
 
           <p className="customer-auth-footer">
-            Already have an account? <Link to="/login">Login</Link>
+            Already have an account? <Link to="/customerlogin">Login</Link>
           </p>
         </section>
       </main>

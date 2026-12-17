@@ -8,6 +8,47 @@ const router = express.Router();
 
 const CUSTOMER_SECRET = process.env.CUSTOMER_JWT_SECRET;
 
+// ================= CUSTOMER AUDIT LOGGING =================
+// Audit failures must never break a successful customer action.
+// Do not store passwords, tokens, full addresses, or payment details.
+async function writeCustomerAudit({
+  customerId,
+  customerName,
+  action,
+  description,
+  entityType = "customer",
+  entityId = customerId,
+  entityLabel,
+  metadata = null
+}) {
+  try {
+    await db.query(
+      `INSERT INTO audit_logs
+       (module, entity_type, entity_id, entity_label, action,
+        actor_type, actor_id, actor_name, description, metadata,
+        ip_address, user_agent)
+       VALUES (?, ?, ?, ?, ?, 'customer', ?, ?, ?, ?, ?, ?)`,
+      [
+        "Customers",
+        entityType,
+        String(entityId),
+        entityLabel || `Customer #${customerId}`,
+        action,
+        String(customerId),
+        customerName || `Customer #${customerId}`,
+        description,
+        metadata ? JSON.stringify(metadata) : null,
+        null,
+        null
+      ]
+    );
+  } catch (auditError) {
+    console.error("Customer audit log write failed:", auditError.message);
+  }
+}
+
+
+
 if (!CUSTOMER_SECRET) {
   throw new Error("CUSTOMER_JWT_SECRET is missing from .env");
 }
@@ -17,6 +58,7 @@ if (!CUSTOMER_SECRET) {
 // POST /api/customer/register
 // ========================================
 
+
 router.post("/register", async (req, res) => {
   try {
     const {
@@ -25,11 +67,69 @@ router.post("/register", async (req, res) => {
       mobile,
       password,
       confirm_password
-    } = req.body;
+    } = req.body || {};
 
-    if (!full_name?.trim() || !email?.trim() || !password) {
+    // Normalize and validate input types
+    const fullName =
+      typeof full_name === "string" ? full_name.trim() : "";
+
+    const normalizedEmail =
+      typeof email === "string"
+        ? email.trim().toLowerCase()
+        : "";
+
+    const normalizedMobile =
+      typeof mobile === "string"
+        ? mobile.trim() || null
+        : null;
+
+    // Required fields
+    if (!fullName || !normalizedEmail || !password) {
       return res.status(400).json({
         message: "Name, email and password are required"
+      });
+    }
+
+    // Name validation
+    if (fullName.length > 150) {
+      return res.status(400).json({
+        message: "Name cannot exceed 150 characters"
+      });
+    }
+
+    // Email validation
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (
+      normalizedEmail.length > 190 ||
+      !emailRegex.test(normalizedEmail)
+    ) {
+      return res.status(400).json({
+        message: "Please enter a valid email address"
+      });
+    }
+
+    // Mobile validation
+    if (
+      typeof mobile !== "undefined" &&
+      mobile !== null &&
+      typeof mobile !== "string"
+    ) {
+      return res.status(400).json({
+        message: "Invalid mobile number"
+      });
+    }
+
+    if (normalizedMobile && normalizedMobile.length > 20) {
+      return res.status(400).json({
+        message: "Mobile number cannot exceed 20 characters"
+      });
+    }
+
+    // Password validation
+    if (typeof password !== "string") {
+      return res.status(400).json({
+        message: "Invalid password"
       });
     }
 
@@ -39,20 +139,27 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    if (password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
+    if (
+      password.length < 8 ||
+      Buffer.byteLength(password, "utf8") > 72
+    ) {
       return res.status(400).json({
-        message: "Password must be at least 8 characters and no more than 72 bytes"
+        message:
+          "Password must be at least 8 characters and no more than 72 bytes"
       });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const normalizedMobile = mobile?.trim() || null;
-
+    // Check existing email or mobile
     const [existing] = await db.query(
       `SELECT id FROM customers
        WHERE email = ?
-       OR (mobile IS NOT NULL AND mobile = ?)`,
-      [normalizedEmail, normalizedMobile]
+       OR (? IS NOT NULL AND mobile = ?)
+       LIMIT 1`,
+      [
+        normalizedEmail,
+        normalizedMobile,
+        normalizedMobile
+      ]
     );
 
     if (existing.length > 0) {
@@ -61,20 +168,31 @@ router.post("/register", async (req, res) => {
       });
     }
 
+    // Hash password
     const passwordHash = await bcrypt.hash(password, 12);
 
+    // Create customer
     const [result] = await db.query(
       `INSERT INTO customers
        (full_name, email, mobile, password_hash)
        VALUES (?, ?, ?, ?)`,
       [
-        full_name.trim(),
+        fullName,
         normalizedEmail,
         normalizedMobile,
         passwordHash
       ]
     );
 
+    await writeCustomerAudit({
+      customerId: result.insertId,
+      customerName: fullName,
+      action: "created",
+      description: "Customer account registered",
+      metadata: { source: "customer_registration" }
+    });
+
+    // Generate customer session
     const token = jwt.sign(
       {
         id: result.insertId,
@@ -86,13 +204,13 @@ router.post("/register", async (req, res) => {
       }
     );
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       message: "Account created successfully",
       token,
       customer: {
         id: result.insertId,
-        full_name: full_name.trim(),
+        full_name: fullName,
         email: normalizedEmail,
         mobile: normalizedMobile
       }
@@ -107,7 +225,7 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    res.status(500).json({
+    return res.status(500).json({
       message: "Unable to create account"
     });
   }
@@ -151,6 +269,14 @@ router.post("/login", async (req, res) => {
     }
 
     const customer = rows[0];
+
+    await writeCustomerAudit({
+      customerId: customer.id,
+      customerName: customer.full_name,
+      action: "logged_in",
+      description: "Customer logged in",
+      metadata: { source: "customer_login" }
+    });
 
     const token = jwt.sign(
       {
@@ -306,6 +432,13 @@ router.put("/me", requireCustomer, async (req, res) => {
       }
     }
 
+    const [beforeRows] = await db.query(
+      `SELECT full_name, mobile FROM customers
+       WHERE id = ? AND is_active = 1 LIMIT 1`,
+      [req.customerId]
+    );
+    const beforeProfile = beforeRows[0] || {};
+
     // Update customer information
     await db.query(
       `UPDATE customers
@@ -330,6 +463,19 @@ router.put("/me", requireCustomer, async (req, res) => {
     if (rows.length === 0) {
       return res.status(404).json({
         message: "Customer account not found"
+      });
+    }
+
+    const changedFields = [];
+    if (beforeProfile.full_name !== rows[0].full_name) changedFields.push("full_name");
+    if ((beforeProfile.mobile || null) !== (rows[0].mobile || null)) changedFields.push("mobile");
+    if (changedFields.length) {
+      await writeCustomerAudit({
+        customerId: req.customerId,
+        customerName: rows[0].full_name,
+        action: "profile_updated",
+        description: `Customer profile updated (${changedFields.join(", ")})`,
+        metadata: { changed_fields: changedFields }
       });
     }
 
@@ -487,6 +633,16 @@ router.post("/addresses", requireCustomer, async (req, res) => {
       ]
     );
 
+    await writeCustomerAudit({
+      customerId: req.customerId,
+      action: "address_added",
+      description: "Customer added a delivery address",
+      entityType: "customer_address",
+      entityId: result.insertId,
+      entityLabel: `Address #${result.insertId}`,
+      metadata: { address_type: type, is_default: Boolean(makeDefault) }
+    });
+
     const [addresses] = await db.query(
       `SELECT *
        FROM customer_addresses
@@ -624,6 +780,16 @@ router.put("/addresses/:id", requireCustomer, async (req, res) => {
       ]
     );
 
+    await writeCustomerAudit({
+      customerId: req.customerId,
+      action: "address_updated",
+      description: "Customer updated a delivery address",
+      entityType: "customer_address",
+      entityId: addressId,
+      entityLabel: `Address #${addressId}`,
+      metadata: { address_type: type, is_default: Boolean(is_default) }
+    });
+
     const [addresses] = await db.query(
       `SELECT *
        FROM customer_addresses
@@ -693,6 +859,15 @@ router.patch(
         [addressId, req.customerId]
       );
 
+      await writeCustomerAudit({
+        customerId: req.customerId,
+        action: "default_address_changed",
+        description: "Customer changed the default delivery address",
+        entityType: "customer_address",
+        entityId: addressId,
+        entityLabel: `Address #${addressId}`
+      });
+
       res.json({
         success: true,
         message: "Default address updated"
@@ -743,6 +918,16 @@ router.delete("/addresses/:id", requireCustomer, async (req, res) => {
        WHERE id = ? AND customer_id = ?`,
       [addressId, req.customerId]
     );
+
+    await writeCustomerAudit({
+      customerId: req.customerId,
+      action: "address_deleted",
+      description: "Customer deleted a delivery address",
+      entityType: "customer_address",
+      entityId: addressId,
+      entityLabel: `Address #${addressId}`,
+      metadata: { was_default: Boolean(existing[0].is_default) }
+    });
 
     if (existing[0].is_default) {
       const [remaining] = await db.query(

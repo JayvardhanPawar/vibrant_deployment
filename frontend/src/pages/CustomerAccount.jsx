@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  User,
   Mail,
   Phone,
   Edit3,
@@ -13,7 +12,6 @@ import {
   Plus,
   Home,
   Briefcase,
-  MoreHorizontal,
   Trash2,
   Star,
   Pencil,
@@ -31,755 +29,151 @@ import {
 } from "../services/customerApi";
 
 const css = `
-.customer-account-page {
-  --red-1: #e11d2e;
-  --red-2: #b3121f;
-  --red-3: #7a0b14;
-  --red-soft: #fdecee;
-  --red-line: #f3d3d6;
-  --ink: #3b1f23;
-  --muted: #7c5b5f;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  width: 100%;
-  min-height: calc(100vh - 124px);
-  padding: 40px 16px 70px;
-  background: linear-gradient(180deg, #fff6f6 0%, #ffffff 420px);
+.ac {
+  --red: #c91f32;
+  --red-dark: #9f1020;
+  --soft: #fff0f1;
+  --line: #efdfe1;
+  --ink: #2b171b;
+  --muted: #7d6468;
+  min-height: 100vh;
+  background: #fbf7f7;
   color: var(--ink);
+  font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-.customer-account-page *,
-.customer-account-page *::before,
-.customer-account-page *::after {
-  box-sizing: border-box;
-}
-.customer-account-page .customer-account-layout {
-  display: grid;
-  gap: 22px;
-  width: 100%;
-  max-width: 980px;
-  margin: 0 auto;
-}
-.customer-account-page > p {
-  text-align: center;
-  color: var(--muted);
-  padding: 80px 0;
-}
+.ac *, .ac *::before, .ac *::after { box-sizing: border-box; }
+.ac-wrap { max-width: 1040px; margin: 0 auto; padding: 32px 18px 72px; }
+.ac-head { margin-bottom: 22px; }
+.ac-head h1 { margin: 0 0 4px; font-size: clamp(26px, 4vw, 34px); line-height: 1.15; letter-spacing: -0.03em; }
+.ac-muted, .ac-head p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
 
-/* ---------- Heading ---------- */
-.customer-account-page .account-page-heading {
-  animation: ac-rise 0.8s var(--ease) both;
-}
-.customer-account-page .account-page-heading h1 {
-  margin: 0 0 8px;
-  color: var(--red-3);
-  font-size: clamp(1.8rem, 3.6vw, 2.5rem);
-  line-height: 1.1;
-  font-weight: 800;
-  letter-spacing: -0.03em;
-}
-.customer-account-page .account-page-heading h1::after {
-  content: "";
-  display: block;
-  width: 64px;
-  height: 4px;
-  margin-top: 10px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--red-1), #ff6b76);
-  transform-origin: left;
-  animation: ac-underline 0.9s var(--ease) 0.3s both;
-}
-.customer-account-page .account-page-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 15px;
-}
+.ac-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 18px; align-items: start; }
+.ac-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.ac-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+.ac-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.ac-card h2 { margin: 0 0 2px; font-size: 18px; letter-spacing: -0.01em; }
+.ac-card h3 { margin: 0; font-size: 15px; }
 
-/* ---------- Alerts ---------- */
-.customer-account-page .profile-alert {
-  padding: 13px 16px;
-  border-radius: 14px;
-  font-size: 13.5px;
-  font-weight: 650;
-  animation: ac-alert 0.5s var(--ease) both;
+/* buttons */
+.ac-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 10px 16px; border-radius: 10px; border: 1px solid var(--red);
+  background: var(--red); color: #fff;
+  font: inherit; font-size: 13.5px; font-weight: 700; line-height: 1;
+  text-decoration: none; cursor: pointer; transition: background .2s, border-color .2s;
 }
-.customer-account-page .profile-error {
-  color: var(--red-3);
-  background: #fff1f2;
-  border: 1px solid #f0a0a8;
-  border-left: 4px solid var(--red-1);
+.ac-btn:hover:not(:disabled) { background: var(--red-dark); border-color: var(--red-dark); }
+.ac-btn.ghost { background: #fff; color: var(--red-dark); border-color: #e5bfc3; }
+.ac-btn.ghost:hover:not(:disabled) { background: var(--soft); border-color: var(--red); }
+.ac-btn:disabled { opacity: .65; cursor: not-allowed; }
+.ac-btn.block { width: 100%; }
+.ac-text-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 0;
+  border: 0; background: none; color: var(--red-dark);
+  font: inherit; font-size: 12.5px; font-weight: 700; text-decoration: none; cursor: pointer;
 }
-.customer-account-page .profile-success {
-  color: var(--red-2);
-  background: #ffffff;
-  border: 1px solid #f0b8bd;
-  border-left: 4px solid var(--red-1);
-  box-shadow: 0 14px 26px -22px rgba(179, 18, 31, 0.7);
-}
+.ac-text-btn:hover { text-decoration: underline; }
+.ac-text-btn.quiet { color: var(--muted); }
+.ac :is(a, button):focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 
-/* ---------- Section cards ---------- */
-.customer-account-page .customer-section-card {
-  position: relative;
-  overflow: hidden;
-  padding: 26px;
-  background: #ffffff;
-  border: 1px solid var(--red-line);
-  border-top: 3px solid var(--red-1);
-  border-radius: 24px;
-  box-shadow: 0 24px 46px -36px rgba(179, 18, 31, 0.6);
-  opacity: 0;
-  animation: ac-rise 0.8s var(--ease) forwards;
+/* profile */
+.ac-profile { text-align: center; }
+.ac-avatar {
+  width: 72px; height: 72px; margin: 0 auto 12px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--soft); color: var(--red-dark); font-size: 24px; font-weight: 800;
 }
-.customer-account-page .customer-section-card:nth-of-type(1) { animation-delay: 0.12s; }
-.customer-account-page .customer-section-card:nth-of-type(2) { animation-delay: 0.24s; }
+.ac-profile h2 { overflow-wrap: anywhere; }
+.ac-info { list-style: none; margin: 18px 0; padding: 16px 0 0; border-top: 1px solid var(--line); display: grid; gap: 12px; text-align: left; }
+.ac-info li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; overflow-wrap: anywhere; min-width: 0; }
+.ac-info svg { flex: none; color: var(--red); }
+.ac-info .ac-verified { margin-left: auto; color: #136b39; }
+.ac-profile > .ac-text-btn { margin-top: 14px; }
 
-.customer-account-page .customer-section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 22px;
+/* forms */
+.ac-form { display: grid; gap: 12px; text-align: left; }
+.ac-form label { display: grid; gap: 6px; font-size: 12.5px; font-weight: 700; min-width: 0; }
+.ac-form input:not([type="checkbox"]), .ac-form select {
+  width: 100%; height: 44px; padding: 0 12px;
+  border: 1px solid #e2cdd0; border-radius: 10px; background: #fff;
+  color: var(--ink); font: inherit; font-size: 14px; font-weight: 500;
 }
-.customer-account-page .customer-section-heading h2 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 4px;
-  color: var(--red-2);
-  font-size: 19px;
-  font-weight: 800;
-}
-.customer-account-page .customer-section-heading h2 svg {
-  padding: 7px;
-  box-sizing: content-box;
-  color: var(--red-1);
-  background: var(--red-soft);
-  border-radius: 10px;
-}
-.customer-account-page .customer-section-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13.5px;
-}
+.ac-form :is(input, select):focus { outline: 2px solid var(--red); outline-offset: 1px; }
+.ac-form input:disabled { background: #f6f1f2; color: var(--muted); cursor: not-allowed; }
+.ac-form .ac-check { display: flex; align-items: center; gap: 9px; font-size: 13.5px; font-weight: 600; }
+.ac-check input { width: 17px; height: 17px; margin: 0; accent-color: var(--red); }
+.ac-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.ac-address-form { margin-bottom: 18px; padding: 18px; border-radius: 12px; background: #fdf9f9; border: 1px solid var(--line); }
+.ac-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ac-wide { grid-column: 1 / -1; }
 
-/* ---------- Buttons ---------- */
-.customer-account-page .account-primary-btn,
-.customer-account-page .account-outline-btn {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 11px 20px;
-  border-radius: 12px;
-  font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: transform 0.3s var(--ease), box-shadow 0.3s ease, color 0.3s ease,
-    background 0.3s ease, border-color 0.3s ease;
+/* orders */
+.ac-orders { list-style: none; margin: 0; padding: 0; }
+.ac-order { padding: 15px 0; border-top: 1px solid var(--line); }
+.ac-order:last-child { padding-bottom: 0; }
+.ac-order-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.ac-no { font-size: 14.5px; font-weight: 800; overflow-wrap: anywhere; }
+.ac-amount { font-size: 16px; font-weight: 800; }
+.ac-badge {
+  display: inline-block; margin-left: 8px; padding: 5px 9px; border-radius: 999px;
+  background: #eef4ff; color: #2455a6; font-size: 11.5px; font-weight: 700; line-height: 1; text-transform: capitalize;
 }
-.customer-account-page .account-primary-btn {
-  color: #ffffff;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  border: 0;
-  box-shadow: 0 14px 24px -14px rgba(179, 18, 31, 0.95);
-}
-.customer-account-page .account-primary-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 20px 30px -14px rgba(179, 18, 31, 1);
-}
-.customer-account-page .account-primary-btn:disabled {
-  opacity: 0.75;
-  cursor: progress;
-}
-.customer-account-page .account-outline-btn {
-  color: var(--red-2);
-  background: #ffffff;
-  border: 1.5px solid #f0b8bd;
-}
-.customer-account-page .account-outline-btn::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--red-1);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.4s var(--ease);
-}
-.customer-account-page .account-outline-btn:hover:not(:disabled) {
-  color: #ffffff;
-  border-color: var(--red-1);
-}
-.customer-account-page .account-outline-btn:hover:not(:disabled)::before {
-  transform: scaleX(1);
-}
-.customer-account-page .account-outline-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.customer-account-page .account-primary-btn:active:not(:disabled),
-.customer-account-page .account-outline-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
+.ac-badge.good { background: #eaf7ef; color: #136b39; }
+.ac-badge.bad { background: var(--soft); color: var(--red-dark); }
+.ac-badge.warn { background: #fff6df; color: #855700; }
+.ac-notice { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: #fff6df; color: #6f4b0c; font-size: 12.5px; }
 
-/* ---------- Profile info ---------- */
-.customer-account-page .profile-information {
-  display: grid;
-  gap: 12px;
-}
-.customer-account-page .profile-field {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 16px;
-  background: #fff6f6;
-  border: 1px solid #f7d9dc;
-  border-radius: 16px;
-  transition: transform 0.35s var(--ease), border-color 0.3s ease,
-    background 0.3s ease, box-shadow 0.35s var(--ease);
-}
-.customer-account-page .profile-field:hover {
-  transform: translateX(6px);
-  background: #ffffff;
-  border-color: #f0b8bd;
-  box-shadow: 0 16px 28px -22px rgba(179, 18, 31, 0.7);
-}
-.customer-account-page .profile-field-icon {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--red-1);
-  background: #ffffff;
-  border: 1px solid #f7c9ce;
-  border-radius: 14px;
-  transition: background 0.3s ease, color 0.3s ease, transform 0.4s var(--ease);
-}
-.customer-account-page .profile-field:hover .profile-field-icon {
-  color: #ffffff;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  transform: rotate(-8deg);
-}
-.customer-account-page .profile-field > div:not(.profile-field-icon) {
-  flex: 1;
-  min-width: 0;
-}
-.customer-account-page .profile-field small {
-  display: block;
-  margin-bottom: 3px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.customer-account-page .profile-field strong {
-  display: block;
-  color: var(--red-3);
-  font-size: 15px;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-.customer-account-page .verified-icon {
-  flex: none;
-  color: var(--red-1);
-  animation: ac-pulse 2.4s ease-in-out infinite;
-}
-.customer-account-page .profile-member-date {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 12.5px;
-}
+/* addresses */
+.ac-addresses { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 12px; }
+.ac-address { display: flex; flex-direction: column; padding: 16px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.ac-address.default { border-color: var(--red); background: #fffafa; }
+.ac-type { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; color: var(--muted); font-size: 12.5px; font-weight: 700; text-transform: capitalize; }
+.ac-type > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.ac-default { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; background: var(--red); color: #fff; font-size: 11px; }
+.ac-address p { margin: 3px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.ac-address-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: auto; padding-top: 14px; }
 
-/* ---------- Forms ---------- */
-.customer-account-page .account-form {
-  display: grid;
-  gap: 8px;
-  animation: ac-rise 0.5s var(--ease) both;
-}
-.customer-account-page .account-form label {
-  display: block;
-  margin-top: 8px;
-  color: var(--red-2);
-  font-size: 13px;
-  font-weight: 750;
-}
-.customer-account-page .account-form input:not([type="checkbox"]),
-.customer-account-page .account-form select {
-  width: 100%;
-  height: 48px;
-  margin-top: 6px;
-  padding: 0 14px;
-  color: var(--red-3);
-  background-color: #fff6f6;
-  border: 1.5px solid var(--red-line);
-  border-radius: 12px;
-  outline: none;
-  font-family: inherit;
-  font-size: 14px;
-  transition: border-color 0.3s ease, background-color 0.3s ease, box-shadow 0.4s var(--ease);
-}
-.customer-account-page .account-form select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 34px;
-  cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23e11d2e' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 13px center;
-}
-.customer-account-page .account-form input:hover:not(:disabled),
-.customer-account-page .account-form select:hover {
-  border-color: #eba5ab;
-}
-.customer-account-page .account-form input:focus:not([type="checkbox"]),
-.customer-account-page .account-form select:focus {
-  background-color: #ffffff;
-  border-color: var(--red-1);
-  box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.12);
-}
-.customer-account-page .account-form input:disabled {
-  color: #a98d91;
-  background: #f7efef;
-  cursor: not-allowed;
-}
-.customer-account-page .account-form input::placeholder {
-  color: #b48a8f;
-}
-.customer-account-page .account-form-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 14px;
-}
-.customer-account-page .address-form {
-  margin-bottom: 24px;
-  padding: 22px;
-  background: #fff9f9;
-  border: 1.5px dashed #eba5ab;
-  border-radius: 20px;
-}
-.customer-account-page .address-form h3 {
-  margin: 0 0 6px;
-  color: var(--red-2);
-  font-size: 17px;
-  font-weight: 800;
-}
-.customer-account-page .address-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 16px;
-}
-.customer-account-page .address-full-width {
-  grid-column: 1 / -1;
-}
-.customer-account-page .account-form .default-address-check {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 14px;
-  color: var(--red-3);
-  font-size: 13.5px;
-  font-weight: 650;
-  cursor: pointer;
-}
-.customer-account-page .default-address-check input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--red-1);
-  cursor: pointer;
-}
+/* states */
+.ac-alert { margin-bottom: 18px; padding: 13px 16px; border-radius: 12px; font-size: 13.5px; font-weight: 600; }
+.ac-alert.error { background: var(--soft); border: 1px solid #f7c9ce; color: var(--red-dark); }
+.ac-alert.success { background: #eaf7ef; border: 1px solid #bfe3cc; color: #136b39; }
+.ac-empty { padding: 28px 16px; text-align: center; border: 1.5px dashed #e8cdd0; border-radius: 12px; }
+.ac-empty svg { color: var(--red); }
+.ac-empty h3 { margin: 8px 0 4px; }
+.ac-empty .ac-btn { margin-top: 14px; }
+.ac-skel { height: 220px; border-radius: 16px; background: linear-gradient(90deg, #fff, #fbeced, #fff); background-size: 200% 100%; animation: ac-shimmer 1.4s linear infinite; }
+@keyframes ac-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
-/* ---------- Empty addresses ---------- */
-.customer-account-page .no-addresses {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 36px 20px;
-  text-align: center;
-  color: var(--muted);
-  background: #fff9f9;
-  border: 1.5px dashed #eba5ab;
-  border-radius: 20px;
-}
-.customer-account-page .no-addresses > svg {
-  padding: 18px;
-  box-sizing: content-box;
-  color: var(--red-1);
-  background: #ffffff;
-  border: 1px solid #f7c9ce;
-  border-radius: 50%;
-  animation: ac-float 4s ease-in-out infinite;
-}
-.customer-account-page .no-addresses h3 {
-  margin: 18px 0 6px;
-  color: var(--red-2);
-  font-size: 18px;
-  font-weight: 800;
-}
-.customer-account-page .no-addresses p {
-  margin: 0 0 18px;
-  font-size: 14px;
-}
-
-/* ---------- Address cards ---------- */
-.customer-account-page .customer-address-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
-}
-.customer-account-page .customer-address-card {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  padding: 20px;
-  background: #ffffff;
-  border: 1px solid var(--red-line);
-  border-radius: 20px;
-  box-shadow: 0 14px 30px -26px rgba(179, 18, 31, 0.6);
-  translate: 0 0;
-  opacity: 0;
-  animation: ac-rise 0.6s var(--ease) forwards;
-  transition: translate 0.4s var(--ease), box-shadow 0.4s var(--ease), border-color 0.3s ease;
-}
-.customer-account-page .customer-address-card:nth-child(1) { animation-delay: 0.05s; }
-.customer-account-page .customer-address-card:nth-child(2) { animation-delay: 0.12s; }
-.customer-account-page .customer-address-card:nth-child(3) { animation-delay: 0.19s; }
-.customer-account-page .customer-address-card:nth-child(n+4) { animation-delay: 0.26s; }
-.customer-account-page .customer-address-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: linear-gradient(90deg, var(--red-2), var(--red-1), #ff6b76);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.5s var(--ease);
-}
-.customer-account-page .customer-address-card:hover {
-  translate: 0 -5px;
-  border-color: #f0b8bd;
-  box-shadow: 0 26px 42px -26px rgba(179, 18, 31, 0.7);
-}
-.customer-account-page .customer-address-card:hover::before {
-  transform: scaleX(1);
-}
-.customer-account-page .address-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.customer-account-page .address-type-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  color: var(--red-2);
-  background: var(--red-soft);
-  border: 1px solid #f7c9ce;
-  border-radius: 999px;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-}
-.customer-account-page .address-type-label strong {
-  font-weight: 800;
-}
-.customer-account-page .default-address-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  color: #ffffff;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 750;
-  box-shadow: 0 10px 18px -10px rgba(179, 18, 31, 0.9);
-}
-.customer-account-page .customer-address-card h3 {
-  margin: 0 0 6px;
-  color: var(--red-3);
-  font-size: 16px;
-  font-weight: 800;
-}
-.customer-account-page .customer-address-card p {
-  margin: 0 0 4px;
-  color: var(--muted);
-  font-size: 13.5px;
-  line-height: 1.6;
-}
-.customer-account-page .address-mobile {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--red-2) !important;
-  font-weight: 650;
-}
-.customer-account-page .address-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 14px;
-}
-.customer-account-page .address-card-actions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 13px;
-  color: var(--red-2);
-  background: #ffffff;
-  border: 1px solid #f0b8bd;
-  border-radius: 999px;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: color 0.25s ease, background 0.25s ease, border-color 0.25s ease,
-    transform 0.3s var(--ease);
-}
-.customer-account-page .address-card-actions button:hover {
-  color: #ffffff;
-  background: var(--red-1);
-  border-color: var(--red-1);
-  transform: translateY(-2px);
-}
-.customer-account-page .address-card-actions .address-delete-action {
-  color: var(--muted);
-  border-color: #e9dcdd;
-}
-.customer-account-page .address-card-actions .address-delete-action:hover {
-  background: var(--red-3);
-  border-color: var(--red-3);
-}
-
-/* ---------- Order history ---------- */
-.customer-account-page .account-orders-list {
-  display: grid;
-  gap: 13px;
-}
-.customer-account-page .account-order-card {
-  padding: 17px;
-  background: #fff8f8;
-  border: 1px solid #f5d5d8;
-  border-radius: 16px;
-  transition: border-color 0.25s ease, transform 0.25s ease, box-shadow 0.25s ease;
-}
-.customer-account-page .account-order-card:hover {
-  border-color: #efadb4;
-  transform: translateY(-2px);
-  box-shadow: 0 12px 24px -20px rgba(179, 18, 31, 0.65);
-}
-.customer-account-page .account-order-top,
-.customer-account-page .account-order-bottom {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.customer-account-page .account-order-number {
-  color: var(--red-3);
-  font-size: 14px;
-  font-weight: 800;
-}
-.customer-account-page .account-order-meta {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.customer-account-page .account-order-status {
-  padding: 6px 11px;
-  border-radius: 999px;
-  color: var(--red-2);
-  background: var(--red-soft);
-  font-size: 11px;
-  font-weight: 800;
-  text-transform: capitalize;
-}
-.customer-account-page .account-order-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin: 16px 0;
-}
-.customer-account-page .account-order-summary small {
-  display: block;
-  margin-bottom: 4px;
-  color: var(--muted);
-  font-size: 11px;
-}
-.customer-account-page .account-order-summary strong {
-  color: var(--red-3);
-  font-size: 14px;
-}
-.customer-account-page .account-order-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--red-2);
-  font-size: 13px;
-  font-weight: 800;
-  text-decoration: none;
-}
-.customer-account-page .account-order-link:hover {
-  color: var(--red-1);
-}
-.customer-account-page .account-orders-empty {
-  padding: 28px 18px;
-  text-align: center;
-  color: var(--muted);
-  background: #fff9f9;
-  border: 1.5px dashed #eba5ab;
-  border-radius: 18px;
-}
-.customer-account-page .account-orders-empty svg {
-  color: var(--red-1);
-}
-.customer-account-page .account-orders-empty h3 {
-  margin: 10px 0 5px;
-  color: var(--red-2);
-}
-.customer-account-page .account-orders-empty p {
-  margin: 0 0 14px;
-  font-size: 13px;
-}
-.customer-account-page .account-order-notice {
-  margin: 12px 0 0;
-  padding: 10px 12px;
-  color: #75521b;
-  background: #fff8e8;
-  border-radius: 10px;
-  font-size: 12px;
-}
-.customer-account-page .account-order-error {
-  margin: 0;
-  color: var(--red-2);
-  font-size: 13px;
+@media (max-width: 800px) {
+  .ac-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 520px) {
-  .customer-account-page .account-order-summary {
-    grid-template-columns: 1fr 1fr;
-  }
+  .ac-wrap { padding: 20px 12px 56px; }
+  .ac-card { padding: 16px; }
+  .ac-address-form { padding: 14px; }
+  .ac-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .ac-actions > * { flex: 1 1 100%; }
 }
-
-/* ---------- Logout ---------- */
-.customer-account-page .customer-logout-btn {
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 12px 24px;
-  color: var(--red-2);
-  background: #ffffff;
-  border: 1.5px solid #f0b8bd;
-  border-radius: 999px;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-  opacity: 0;
-  animation: ac-rise 0.7s var(--ease) 0.4s forwards;
-  transition: color 0.3s ease, background 0.3s ease, border-color 0.3s ease,
-    box-shadow 0.3s ease;
-}
-.customer-account-page .customer-logout-btn svg {
-  transition: transform 0.4s var(--ease);
-}
-.customer-account-page .customer-logout-btn:hover {
-  color: #ffffff;
-  background: var(--red-1);
-  border-color: var(--red-1);
-  box-shadow: 0 16px 26px -14px rgba(179, 18, 31, 0.95);
-}
-.customer-account-page .customer-logout-btn:hover svg {
-  transform: translateX(4px);
-}
-
-/* ---------- Keyframes ---------- */
-@keyframes ac-rise {
-  from { opacity: 0; transform: translateY(20px); }
-  to   { opacity: 1; transform: none; }
-}
-@keyframes ac-alert {
-  from { opacity: 0; transform: translateX(-14px); }
-  to   { opacity: 1; transform: none; }
-}
-@keyframes ac-underline {
-  from { transform: scaleX(0); }
-  to   { transform: scaleX(1); }
-}
-@keyframes ac-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50%      { opacity: 0.55; transform: scale(1.12); }
-}
-@keyframes ac-float {
-  0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-8px); }
-}
-
-.customer-account-page a:focus-visible,
-.customer-account-page button:focus-visible {
-  outline: 2px solid var(--red-1);
-  outline-offset: 3px;
-}
-
-/* ---------- Responsive ---------- */
-@media (max-width: 640px) {
-  .customer-account-page {
-    padding: 26px 12px 56px;
-  }
-  .customer-account-page .customer-section-card {
-    padding: 18px;
-    border-radius: 20px;
-  }
-  .customer-account-page .customer-section-heading {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .customer-account-page .address-form {
-    padding: 16px;
-  }
-  .customer-account-page .address-form-grid {
-    grid-template-columns: 1fr;
-  }
-  .customer-account-page .customer-address-grid {
-    grid-template-columns: 1fr;
-  }
-  .customer-account-page .account-form-actions > * {
-    flex: 1 1 100%;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .customer-account-page *,
-  .customer-account-page *::before,
-  .customer-account-page *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-  .customer-account-page .customer-section-card,
-  .customer-account-page .customer-address-card,
-  .customer-account-page .customer-logout-btn {
-    opacity: 1;
-  }
+  .ac * { animation: none !important; transition: none !important; }
 }
 `;
 
 const formatOrderMoney = (value) =>
   value == null
-    ? "Awaiting quote"
+    ? "—"
     : `₹${Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 const formatOrderStatus = (value) =>
   String(value || "pending").replaceAll("_", " ");
+
+const statusTone = (value) => {
+  const s = String(value || "pending").toLowerCase();
+  if (s === "delivered") return "good";
+  if (["cancelled", "canceled", "failed", "delivery_failed", "rejected"].includes(s)) return "bad";
+  if (["pending", "placed", "processing", "pending_payment"].includes(s)) return "warn";
+  return "";
+};
 
 const emptyAddress = {
   full_name: "",
@@ -1082,468 +476,334 @@ export default function CustomerAccount() {
 
   if (loading) {
     return (
-      <>
+      <div className="ac">
         <style>{css}</style>
         <Navbar />
-        <main className="customer-account-page">
-          <p>Loading your account...</p>
+        <main className="ac-wrap" aria-busy="true" aria-label="Loading your account">
+          <div className="ac-skel" />
         </main>
-      </>
+      </div>
     );
   }
 
-  if (!customer) return null;
+  if (!customer) {
+    return (
+      <div className="ac">
+        <style>{css}</style>
+        <Navbar />
+        <main className="ac-wrap">
+          <div className="ac-alert error" role="alert">
+            {error || "Unable to load your account."}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const initials = String(customer.full_name || "?")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
 
   return (
-    <>
+    <div className="ac">
       <style>{css}</style>
       <Navbar />
 
-      <main className="customer-account-page">
-        <div className="customer-account-layout">
+      <main className="ac-wrap">
+        <header className="ac-head">
+          <h1>My Account</h1>
+          <p>Manage your profile, orders and delivery addresses.</p>
+        </header>
 
-          {/* Account heading */}
-          <div className="account-page-heading">
-            <h1>My Account</h1>
-            <p>Manage your profile and delivery addresses.</p>
-          </div>
+        {error && <div className="ac-alert error" role="alert">{error}</div>}
+        {success && <div className="ac-alert success" role="status">{success}</div>}
 
-          {error && (
-            <div className="profile-alert profile-error">
-              {error}
-            </div>
-          )}
+        <div className="ac-layout">
+          {/* Profile */}
+          <aside className="ac-card ac-profile" aria-label="Personal information">
+            {!editingProfile ? (
+              <>
+                <div className="ac-avatar" aria-hidden="true">{initials}</div>
+                <h2>{customer.full_name}</h2>
+                <p className="ac-muted">
+                  Customer since {new Date(customer.created_at).toLocaleDateString("en-IN")}
+                </p>
 
-          {success && (
-            <div className="profile-alert profile-success">
-              {success}
-            </div>
-          )}
+                <ul className="ac-info">
+                  <li>
+                    <Mail size={16} /> {customer.email}
+                    <ShieldCheck size={16} className="ac-verified" />
+                  </li>
+                  <li><Phone size={16} /> {customer.mobile || "Mobile not added"}</li>
+                </ul>
 
-          {/* Personal information */}
-          <section className="customer-section-card">
-            <div className="customer-section-heading">
-              <div>
-                <h2><User size={20} /> Personal Information</h2>
-                <p>Your registered customer details.</p>
-              </div>
-
-              {!editingProfile && (
                 <button
-                  className="account-outline-btn"
+                  type="button"
+                  className="ac-btn ghost block"
                   onClick={() => {
                     setEditingProfile(true);
                     setError("");
                     setSuccess("");
                   }}
                 >
-                  <Edit3 size={16} /> Edit
+                  <Edit3 size={15} /> Edit profile
                 </button>
-              )}
-            </div>
-
-            {!editingProfile ? (
-              <div className="profile-information">
-                <div className="profile-field">
-                  <div className="profile-field-icon">
-                    <User size={19} />
-                  </div>
-                  <div>
-                    <small>Full Name</small>
-                    <strong>{customer.full_name}</strong>
-                  </div>
-                </div>
-
-                <div className="profile-field">
-                  <div className="profile-field-icon">
-                    <Mail size={19} />
-                  </div>
-                  <div>
-                    <small>Email Address</small>
-                    <strong>{customer.email}</strong>
-                  </div>
-                  <ShieldCheck size={17} className="verified-icon" />
-                </div>
-
-                <div className="profile-field">
-                  <div className="profile-field-icon">
-                    <Phone size={19} />
-                  </div>
-                  <div>
-                    <small>Mobile Number</small>
-                    <strong>{customer.mobile || "Not added"}</strong>
-                  </div>
-                </div>
-
-                <p className="profile-member-date">
-                  Customer since{" "}
-                  {new Date(customer.created_at).toLocaleDateString("en-IN")}
-                </p>
-              </div>
+              </>
             ) : (
-              <form onSubmit={handleProfileSave} className="account-form">
-                <label>Full Name</label>
-                <input
-                  name="full_name"
-                  value={profileForm.full_name}
-                  onChange={handleProfileChange}
-                  maxLength={150}
-                  required
-                />
-
-                <label>Email Address</label>
-                <input value={customer.email} disabled />
-
-                <label>Mobile Number</label>
-                <input
-                  name="mobile"
-                  type="tel"
-                  value={profileForm.mobile}
-                  onChange={handleProfileChange}
-                  maxLength={20}
-                  placeholder="Enter mobile number"
-                />
-
-                <div className="account-form-actions">
-                  <button className="account-primary-btn" disabled={savingProfile}>
-                    <Save size={16} />
-                    {savingProfile ? "Saving..." : "Save Changes"}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="account-outline-btn"
-                    onClick={cancelProfileEdit}
-                  >
-                    <X size={16} /> Cancel
-                  </button>
-                </div>
+              <form onSubmit={handleProfileSave} className="ac-form">
+                <h2>Edit profile</h2>
+                <label>
+                  Full Name
+                  <input
+                    name="full_name"
+                    value={profileForm.full_name}
+                    onChange={handleProfileChange}
+                    maxLength={150}
+                    required
+                    autoFocus
+                  />
+                </label>
+                <label>
+                  Email Address
+                  <input value={customer.email} disabled />
+                </label>
+                <label>
+                  Mobile Number
+                  <input
+                    name="mobile"
+                    type="tel"
+                    value={profileForm.mobile}
+                    onChange={handleProfileChange}
+                    maxLength={20}
+                    placeholder="Enter mobile number"
+                  />
+                </label>
+                <button className="ac-btn block" disabled={savingProfile}>
+                  <Save size={15} />
+                  {savingProfile ? "Saving..." : "Save Changes"}
+                </button>
+                <button type="button" className="ac-btn ghost block" onClick={cancelProfileEdit}>
+                  <X size={15} /> Cancel
+                </button>
               </form>
             )}
-          </section>
 
-          {/* Order history */}
-          <section className="customer-section-card">
-            <div className="customer-section-heading">
-              <div>
-                <h2><ShoppingBag size={20} /> My Orders</h2>
-                <p>
-                  {ordersLoading
-                    ? "Loading your recent orders..."
-                    : `${orders.length} order(s) placed`}
-                </p>
-              </div>
+            <button type="button" className="ac-text-btn quiet" onClick={handleLogout}>
+              <LogOut size={15} /> Logout
+            </button>
+          </aside>
 
-              <Link to="/account/orders" className="account-outline-btn" style={{ textDecoration: "none" }}>
-                View All Orders <ChevronRight size={16} />
-              </Link>
-            </div>
-
-            {ordersLoading ? (
-              <p style={{ color: "var(--muted)", margin: 0 }}>Loading your order history...</p>
-            ) : ordersError ? (
-              <p className="account-order-error" role="alert">{ordersError}</p>
-            ) : orders.length === 0 ? (
-              <div className="account-orders-empty">
-                <ShoppingBag size={32} />
-                <h3>No orders yet</h3>
-                <p>Your placed orders and delivery updates will appear here.</p>
-                <Link to="/products" className="account-primary-btn" style={{ textDecoration: "none" }}>
-                  Start Shopping
+          <div className="ac-main">
+            {/* Recent orders */}
+            <section className="ac-card">
+              <div className="ac-card-head">
+                <div>
+                  <h2>Recent Orders</h2>
+                  <p className="ac-muted">
+                    {ordersLoading
+                      ? "Loading your recent orders..."
+                      : `${orders.length} order(s) placed`}
+                  </p>
+                </div>
+                <Link to="/account/orders" className="ac-btn ghost">
+                  View all <ChevronRight size={15} />
                 </Link>
               </div>
-            ) : (
-              <div className="account-orders-list">
-                {orders.slice(0, 3).map((order) => (
-                  <article className="account-order-card" key={order.id}>
-                    <div className="account-order-top">
-                      <div>
-                        <div className="account-order-number">{order.order_number}</div>
-                        <div className="account-order-meta">
-                          Placed{" "}
-                          {order.created_at
-                            ? new Date(order.created_at).toLocaleDateString("en-IN", {
-                                day: "2-digit",
-                                month: "short",
-                                year: "numeric"
-                              })
-                            : "Date unavailable"}
+
+              {ordersLoading ? null : ordersError ? (
+                <div className="ac-alert error" role="alert">{ordersError}</div>
+              ) : orders.length === 0 ? (
+                <div className="ac-empty">
+                  <ShoppingBag size={28} />
+                  <h3>No orders yet</h3>
+                  <p className="ac-muted">Your placed orders and delivery updates will appear here.</p>
+                  <Link to="/products" className="ac-btn">Start Shopping</Link>
+                </div>
+              ) : (
+                <ul className="ac-orders">
+                  {orders.slice(0, 3).map((order) => (
+                    <li className="ac-order" key={order.id}>
+                      <div className="ac-order-row">
+                        <div>
+                          <span className="ac-no">{order.order_number}</span>
+                          <span className={`ac-badge ${statusTone(order.order_status)}`}>
+                            {formatOrderStatus(order.order_status)}
+                          </span>
                         </div>
+                        {order.total_amount != null && (
+                          <span className="ac-amount">{formatOrderMoney(order.total_amount)}</span>
+                        )}
                       </div>
-                      <span className="account-order-status">
-                        {formatOrderStatus(order.order_status)}
-                      </span>
-                    </div>
 
-                    <div className="account-order-summary">
-                      <div>
-                        <small>Items subtotal</small>
-                        <strong>{formatOrderMoney(order.subtotal)}</strong>
-                      </div>
-                      <div>
-                        <small>Delivery charge</small>
-                        <strong>
-                          {order.shipping_status === "quoted"
-                            ? formatOrderMoney(order.shipping_charge)
-                            : "Awaiting quote"}
-                        </strong>
-                      </div>
-                      <div>
-                        <small>Final total</small>
-                        <strong>{formatOrderMoney(order.total_amount)}</strong>
-                      </div>
-                    </div>
-
-                    {order.shipping_status === "quoted" && order.quote_response === "pending" && (
-                      <p className="account-order-notice">
-                        Shipping quote received. Open the order to approve or reject it.
+                      <p className="ac-muted">
+                        {order.created_at
+                          ? new Date(order.created_at).toLocaleDateString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              year: "numeric"
+                            })
+                          : "Date unavailable"}
+                        {" · "}
+                        {String(order.payment_method || "").toUpperCase()} {formatOrderStatus(order.payment_status)}
                       </p>
-                    )}
 
-                    <div className="account-order-bottom" style={{ marginTop: 14 }}>
-                      <span className="account-order-meta">
-                        {String(order.payment_method || "").toUpperCase()} · {formatOrderStatus(order.payment_status)}
-                      </span>
-                      <Link to={`/account/orders/${order.id}`} className="account-order-link">
-                        View Details <ChevronRight size={16} />
-                      </Link>
+                      <div className="ac-order-row">
+                        <span className="ac-muted">
+                          Items {formatOrderMoney(order.subtotal)}
+                          {(order.shipping_status === "quoted" || Number(order.shipping_charge) > 0) &&
+                            ` · Delivery ${formatOrderMoney(order.shipping_charge)}`}
+                        </span>
+                        <Link
+                          to={`/account/orders/${order.id}`}
+                          className="ac-text-btn"
+                          aria-label={`View details for order ${order.order_number}`}
+                        >
+                          View details <ChevronRight size={14} />
+                        </Link>
+                      </div>
+
+                      {order.shipping_status === "quoted" && order.quote_response === "pending" && (
+                        <p className="ac-notice">
+                          Shipping quote received. Open the order to approve or reject it.
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* Delivery addresses */}
+            <section className="ac-card">
+              <div className="ac-card-head">
+                <div>
+                  <h2>Delivery Addresses</h2>
+                  <p className="ac-muted">{addresses.length} saved address(es)</p>
+                </div>
+                {!showAddressForm && addresses.length > 0 && (
+                  <button type="button" className="ac-btn" onClick={openNewAddress}>
+                    <Plus size={16} /> Add Address
+                  </button>
+                )}
+              </div>
+
+              {showAddressForm && (
+                <form
+                  key={editingAddressId || "new"}
+                  onSubmit={handleAddressSave}
+                  className="ac-form ac-address-form"
+                >
+                  <h3>{editingAddressId ? "Edit Address" : "Add New Address"}</h3>
+
+                  <div className="ac-grid-2">
+                    <label>
+                      Full Name *
+                      <input name="full_name" value={addressForm.full_name} onChange={handleAddressChange} maxLength={150} required autoFocus />
+                    </label>
+                    <label>
+                      Mobile Number *
+                      <input name="mobile" type="tel" value={addressForm.mobile} onChange={handleAddressChange} maxLength={20} required />
+                    </label>
+                    <label className="ac-wide">
+                      House / Flat / Building *
+                      <input name="address_line1" value={addressForm.address_line1} onChange={handleAddressChange} maxLength={255} required />
+                    </label>
+                    <label className="ac-wide">
+                      Street / Area / Landmark
+                      <input name="address_line2" value={addressForm.address_line2} onChange={handleAddressChange} maxLength={255} />
+                    </label>
+                    <label>
+                      City *
+                      <input name="city" value={addressForm.city} onChange={handleAddressChange} maxLength={100} required />
+                    </label>
+                    <label>
+                      State *
+                      <input name="state" value={addressForm.state} onChange={handleAddressChange} maxLength={100} required />
+                    </label>
+                    <label>
+                      PIN Code *
+                      <input name="pincode" value={addressForm.pincode} onChange={handleAddressChange} maxLength={10} inputMode="numeric" required />
+                    </label>
+                    <label>
+                      Address Type
+                      <select name="address_type" value={addressForm.address_type} onChange={handleAddressChange}>
+                        <option value="home">Home</option>
+                        <option value="work">Work</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="ac-check">
+                    <input type="checkbox" name="is_default" checked={addressForm.is_default} onChange={handleAddressChange} />
+                    Set as default delivery address
+                  </label>
+
+                  <div className="ac-actions">
+                    <button className="ac-btn" disabled={savingAddress}>
+                      <Save size={15} />
+                      {savingAddress ? "Saving..." : "Save Address"}
+                    </button>
+                    <button type="button" className="ac-btn ghost" onClick={cancelAddressForm} disabled={savingAddress}>
+                      <X size={15} /> Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {addresses.length === 0 && !showAddressForm && (
+                <div className="ac-empty">
+                  <MapPin size={28} />
+                  <h3>No delivery addresses yet</h3>
+                  <p className="ac-muted">Add an address for faster checkout and delivery.</p>
+                  <button type="button" className="ac-btn" onClick={openNewAddress}>
+                    <Plus size={15} /> Add Your First Address
+                  </button>
+                </div>
+              )}
+
+              <div className="ac-addresses">
+                {addresses.map((address) => (
+                  <article
+                    className={`ac-address${address.is_default ? " default" : ""}`}
+                    key={address.id}
+                  >
+                    <div className="ac-type">
+                      <span>{getAddressIcon(address.address_type)} {address.address_type}</span>
+                      {Boolean(address.is_default) && (
+                        <span className="ac-default"><Star size={11} /> Default</span>
+                      )}
+                    </div>
+
+                    <h3>{address.full_name}</h3>
+                    <p>{address.address_line1}</p>
+                    {address.address_line2 && <p>{address.address_line2}</p>}
+                    <p>{address.city}, {address.state} - {address.pincode}</p>
+                    <p>Mobile: {address.mobile}</p>
+
+                    <div className="ac-address-actions">
+                      <button type="button" className="ac-text-btn" onClick={() => openEditAddress(address)}>
+                        <Pencil size={13} /> Edit
+                      </button>
+                      {!Boolean(address.is_default) && (
+                        <button type="button" className="ac-text-btn" onClick={() => handleSetDefault(address.id)}>
+                          <Star size={13} /> Set default
+                        </button>
+                      )}
+                      <button type="button" className="ac-text-btn quiet" onClick={() => handleDeleteAddress(address.id)}>
+                        <Trash2 size={13} /> Delete
+                      </button>
                     </div>
                   </article>
                 ))}
               </div>
-            )}
-          </section>
-
-          {/* Delivery addresses */}
-          <section className="customer-section-card">
-            <div className="customer-section-heading">
-              <div>
-                <h2><MapPin size={20} /> My Delivery Addresses</h2>
-                <p>{addresses.length} saved address(es)</p>
-              </div>
-
-              {!showAddressForm && (
-                <button
-                  className="account-primary-btn account-add-btn"
-                  onClick={openNewAddress}
-                >
-                  <Plus size={17} /> Add Address
-                </button>
-              )}
-            </div>
-
-            {showAddressForm && (
-              <form
-                onSubmit={handleAddressSave}
-                className="account-form address-form"
-              >
-                <h3>
-                  {editingAddressId ? "Edit Address" : "Add New Address"}
-                </h3>
-
-                <div className="address-form-grid">
-                  <div>
-                    <label>Full Name *</label>
-                    <input
-                      name="full_name"
-                      value={addressForm.full_name}
-                      onChange={handleAddressChange}
-                      maxLength={150}
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label>Mobile Number *</label>
-                    <input
-                      name="mobile"
-                      type="tel"
-                      value={addressForm.mobile}
-                      onChange={handleAddressChange}
-                      maxLength={20}
-                      required
-                    />
-                  </div>
-
-                  <div className="address-full-width">
-                    <label>House / Flat / Building *</label>
-                    <input
-                      name="address_line1"
-                      value={addressForm.address_line1}
-                      onChange={handleAddressChange}
-                      maxLength={255}
-                      required
-                    />
-                  </div>
-
-                  <div className="address-full-width">
-                    <label>Street / Area / Landmark</label>
-                    <input
-                      name="address_line2"
-                      value={addressForm.address_line2}
-                      onChange={handleAddressChange}
-                      maxLength={255}
-                    />
-                  </div>
-
-                  <div>
-                    <label>City *</label>
-                    <input
-                      name="city"
-                      value={addressForm.city}
-                      onChange={handleAddressChange}
-                      maxLength={100}
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label>State *</label>
-                    <input
-                      name="state"
-                      value={addressForm.state}
-                      onChange={handleAddressChange}
-                      maxLength={100}
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label>PIN Code *</label>
-                    <input
-                      name="pincode"
-                      value={addressForm.pincode}
-                      onChange={handleAddressChange}
-                      maxLength={10}
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label>Address Type</label>
-                    <select
-                      name="address_type"
-                      value={addressForm.address_type}
-                      onChange={handleAddressChange}
-                    >
-                      <option value="home">Home</option>
-                      <option value="work">Work</option>
-                      <option value="other">Other</option>
-                    </select>
-                  </div>
-                </div>
-
-                <label className="default-address-check">
-                  <input
-                    type="checkbox"
-                    name="is_default"
-                    checked={addressForm.is_default}
-                    onChange={handleAddressChange}
-                  />
-                  Set as default delivery address
-                </label>
-
-                <div className="account-form-actions">
-                  <button
-                    className="account-primary-btn"
-                    disabled={savingAddress}
-                  >
-                    <Save size={16} />
-                    {savingAddress ? "Saving..." : "Save Address"}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="account-outline-btn"
-                    onClick={cancelAddressForm}
-                    disabled={savingAddress}
-                  >
-                    <X size={16} /> Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {addresses.length === 0 && !showAddressForm && (
-              <div className="no-addresses">
-                <MapPin size={35} />
-                <h3>No delivery addresses yet</h3>
-                <p>Add an address for faster checkout and delivery.</p>
-                <button
-                  className="account-primary-btn"
-                  onClick={openNewAddress}
-                >
-                  <Plus size={16} /> Add Your First Address
-                </button>
-              </div>
-            )}
-
-            <div className="customer-address-grid">
-              {addresses.map((address) => (
-                <article className="customer-address-card" key={address.id}>
-                  <div className="address-card-top">
-                    <div className="address-type-label">
-                      {getAddressIcon(address.address_type)}
-                      <strong>
-                        {address.address_type?.toUpperCase()}
-                      </strong>
-                    </div>
-
-                    {Boolean(address.is_default) && (
-                      <span className="default-address-badge">
-                        <Star size={12} /> Default
-                      </span>
-                    )}
-                  </div>
-
-                  <h3>{address.full_name}</h3>
-                  <p className="address-mobile">
-                    <Phone size={14} /> {address.mobile}
-                  </p>
-
-                  <p>{address.address_line1}</p>
-
-                  {address.address_line2 && (
-                    <p>{address.address_line2}</p>
-                  )}
-
-                  <p>
-                    {address.city}, {address.state} - {address.pincode}
-                  </p>
-
-                  <div className="address-card-actions">
-                    <button onClick={() => openEditAddress(address)}>
-                      <Pencil size={14} /> Edit
-                    </button>
-
-                    <button
-                      className="address-delete-action"
-                      onClick={() => handleDeleteAddress(address.id)}
-                    >
-                      <Trash2 size={14} /> Delete
-                    </button>
-
-                    {!Boolean(address.is_default) && (
-                      <button
-                        className="address-default-action"
-                        onClick={() => handleSetDefault(address.id)}
-                      >
-                        <Star size={14} /> Set Default
-                      </button>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-
-          {/* Logout */}
-          <button className="customer-logout-btn" onClick={handleLogout}>
-            <LogOut size={17} /> Logout
-          </button>
-
+            </section>
+          </div>
         </div>
       </main>
-    </>
+    </div>
   );
 }
