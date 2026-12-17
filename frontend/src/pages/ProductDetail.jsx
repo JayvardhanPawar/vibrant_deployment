@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -595,7 +595,7 @@ const css = `
   font-size: 13.5px;
   line-height: 1.4;
 }
-.product-detail-page .pd-related-card span {
+.product-detail-page .pd-related-card > div:last-child span {
   color: var(--red-1);
   font-size: 17px;
   font-weight: 800;
@@ -646,6 +646,38 @@ const css = `
   color: var(--muted);
   font-size: 13px;
 }
+
+/* ---------- Refinements ---------- */
+.product-detail-page .pd-product-info { min-width: 0; overflow-wrap: anywhere; }
+.product-detail-page .pd-gallery { top: var(--nav-offset, 140px); }
+.product-detail-page .pd-price-block { margin: 18px 0 4px; }
+.product-detail-page .pd-stock { margin: 10px 0 0; }
+.product-detail-page .pd-action-buttons { margin-top: 14px; }
+.product-detail-page .pd-action-buttons > * { flex: 1 1 200px; min-height: 50px; }
+.product-detail-page .pd-policy { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.product-detail-page .pd-policy-item {
+  padding: 8px 12px;
+  border: 1px dashed #eba5ab;
+  border-radius: 10px;
+  background: #fff9f9;
+  color: var(--red-3);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.product-detail-page .pd-highlights { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); margin: 16px 0; }
+.product-detail-page .pd-related-card { display: flex; flex-direction: column; }
+.product-detail-page .pd-related-media {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 180px;
+  overflow: hidden;
+  color: #d49aa0;
+}
+.product-detail-page .pd-related-media img { position: absolute; inset: 0; height: 100%; background: #ffffff; }
+.product-detail-page .pd-related-card > div:last-child { flex: 1; justify-content: space-between; }
+.product-detail-page .pd-buy-bar { display: none; }
 
 /* ---------- Keyframes ---------- */
 @keyframes pd-rise {
@@ -724,6 +756,55 @@ const css = `
   .product-detail-page .pd-action-buttons > * {
     width: 100%;
   }
+}
+
+/* Phones: compact layout with a buy bar fixed to the bottom */
+@media (max-width: 600px) {
+  .product-detail-page { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .product-detail-page .pd-container { padding: 12px 10px 40px; }
+  .product-detail-page .pd-breadcrumb {
+    flex-wrap: nowrap;
+    gap: 7px;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    white-space: nowrap;
+    font-size: 12.5px;
+  }
+  .product-detail-page .pd-breadcrumb strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .product-detail-page .pd-main { padding: 12px; gap: 18px; border-radius: 18px; }
+  .product-detail-page .pd-main-image,
+  .product-detail-page .pd-main-image img { min-height: 0; height: min(78vw, 320px); }
+  .product-detail-page .pd-product-info h1 { font-size: 23px; margin: 10px 0 8px; }
+  .product-detail-page .pd-price-block { padding: 16px 18px; border-radius: 16px; }
+  .product-detail-page .pd-highlights { grid-template-columns: 1fr; gap: 8px; }
+  .product-detail-page .pd-highlights > div { flex-direction: row; align-items: center; padding: 12px; }
+  .product-detail-page .pd-action-buttons > * { flex: none; }
+  .product-detail-page .pd-action-buttons .pd-add-cart-btn { display: none; }
+  .product-detail-page .pd-specifications,
+  .product-detail-page .pd-related { margin-top: 36px; }
+  .product-detail-page .pd-spec-card { padding: 16px 14px 12px 18px; }
+  .product-detail-page .pd-related-media { height: 135px; }
+  /* room for the buy bar below the footer */
+  .product-detail-page .pd-footer { padding: 24px 16px; }
+  .product-detail-page .pd-buy-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 900;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: #ffffff;
+    border-top: 1px solid var(--red-line);
+    box-shadow: 0 -12px 28px -20px rgba(122, 11, 20, 0.55);
+  }
+  .product-detail-page .pd-buy-bar > div { display: flex; flex-direction: column; min-width: 0; }
+  .product-detail-page .pd-buy-bar strong { color: var(--red-3); font-size: 19px; }
+  .product-detail-page .pd-buy-bar small { color: var(--muted); font-size: 12px; }
+  .product-detail-page .pd-buy-bar button { flex: 1; max-width: 220px; min-height: 48px; padding: 0 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -813,13 +894,17 @@ export default function ProductDetail() {
   const [error, setError] = useState("");
   const [addedToCart, setAddedToCart] = useState(false);
 
+  const addedTimer = useRef(null);
+  useEffect(() => () => clearTimeout(addedTimer.current), []);
+
   function handleAddToCart() {
     if (!product) return;
 
     addToCart(product);
     setAddedToCart(true);
 
-    setTimeout(() => {
+    clearTimeout(addedTimer.current);
+    addedTimer.current = setTimeout(() => {
       setAddedToCart(false);
     }, 2000);
   }
@@ -831,6 +916,9 @@ export default function ProductDetail() {
       try {
         setLoading(true);
         setError("");
+        setRelatedProducts([]);
+        setAddedToCart(false);
+        window.scrollTo(0, 0);
 
         const data = await apiRequest(`/products/${id}`);
 
@@ -842,7 +930,7 @@ export default function ProductDetail() {
 
         setProduct(data.product);
 
-        const allData = await apiRequest("/products");
+        const allData = await apiRequest("/products").catch(() => ({}));
 
         if (active) {
           const related = (allData.products || [])
@@ -921,7 +1009,15 @@ export default function ProductDetail() {
         <div className="pd-breadcrumb">
           <Link to="/">Home</Link>
           <span>/</span>
-          <span>{product.category || "Products"}</span>
+          <Link
+            to={
+              product.category
+                ? `/products?category=${encodeURIComponent(product.category)}`
+                : "/products"
+            }
+          >
+            {product.category || "Products"}
+          </Link>
           <span>/</span>
           <strong>{product.name}</strong>
         </div>
@@ -994,18 +1090,6 @@ export default function ProductDetail() {
               <small>Inclusive of applicable taxes</small>
             </div>
 
-            <div className="pd-policy" style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 10 }}>
-              {Number(product.refund_enabled) === 1 && (
-                <span className="pd-policy-item">Refund available within {Number(product.refund_days ?? 7)} days of delivery</span>
-              )}
-              {Number(product.replacement_enabled) === 1 && (
-                <span className="pd-policy-item">Replacement available within {Number(product.replacement_days ?? 7)} days of delivery</span>
-              )}
-              {Number(product.refund_enabled) !== 1 && Number(product.replacement_enabled) !== 1 && (
-                <span className="pd-policy-item">No return or replacement available</span>
-              )}
-            </div>
-
             <div
               className={`pd-stock ${
                 inStock ? "available" : "unavailable"
@@ -1024,12 +1108,38 @@ export default function ProductDetail() {
               )}
             </div>
 
-            {product.description && (
-              <div className="pd-description">
-                <h3>Product Description</h3>
-                <p>{product.description}</p>
-              </div>
-            )}
+            {/* CART ACTIONS */}
+            <div className="pd-action-buttons">
+              <button
+                type="button"
+                className={`pd-add-cart-btn ${addedToCart ? "is-added" : ""}`}
+                onClick={handleAddToCart}
+                disabled={!inStock}
+              >
+                <ShoppingCart size={18} />
+                {!inStock
+                  ? "Out of Stock"
+                  : addedToCart
+                    ? "Added to Cart!"
+                    : "Add to Cart"}
+              </button>
+
+              <Link to="/" className="pd-primary-btn">
+                <ArrowLeft size={17} />
+                Continue Shopping
+              </Link>
+            </div>
+            <div className="pd-policy">
+              {Number(product.refund_enabled) === 1 && (
+                <span className="pd-policy-item">Refund available within {Number(product.refund_days ?? 7)} days of delivery</span>
+              )}
+              {Number(product.replacement_enabled) === 1 && (
+                <span className="pd-policy-item">Replacement available within {Number(product.replacement_days ?? 7)} days of delivery</span>
+              )}
+              {Number(product.refund_enabled) !== 1 && Number(product.replacement_enabled) !== 1 && (
+                <span className="pd-policy-item">No return or replacement available</span>
+              )}
+            </div>
 
             <div className="pd-highlights">
               <div>
@@ -1064,27 +1174,13 @@ export default function ProductDetail() {
 
             </div>
 
-            {/* CART ACTIONS */}
-            <div className="pd-action-buttons">
-              <button
-                type="button"
-                className={`pd-add-cart-btn ${addedToCart ? "is-added" : ""}`}
-                onClick={handleAddToCart}
-                disabled={!inStock}
-              >
-                <ShoppingCart size={18} />
-                {!inStock
-                  ? "Out of Stock"
-                  : addedToCart
-                    ? "Added to Cart!"
-                    : "Add to Cart"}
-              </button>
+            {product.description && (
+              <div className="pd-description">
+                <h3>Product Description</h3>
+                <p>{product.description}</p>
+              </div>
+            )}
 
-              <Link to="/" className="pd-primary-btn">
-                <ArrowLeft size={17} />
-                Continue Shopping
-              </Link>
-            </div>
           </div>
         </section>
 
@@ -1145,10 +1241,17 @@ export default function ProductDetail() {
                   className="pd-related-card"
                   key={item.id}
                 >
-                  <img
-                    src={`${API_URL}/products/${item.id}/image`}
-                    alt={item.name}
-                  />
+                  <span className="pd-related-media">
+                    <ImageOff size={30} />
+                    <img
+                      src={`${API_URL}/products/${item.id}/image`}
+                      alt={item.name}
+                      loading="lazy"
+                      onError={(event) => {
+                        event.currentTarget.style.display = "none";
+                      }}
+                    />
+                  </span>
 
                   <div>
                     <strong>{item.name}</strong>
@@ -1160,6 +1263,22 @@ export default function ProductDetail() {
           </section>
         )}
       </main>
+
+      <div className="pd-buy-bar">
+        <div>
+          <strong>{money(product.price)}</strong>
+          <small>{inStock ? "In stock" : "Out of stock"}</small>
+        </div>
+        <button
+          type="button"
+          className={`pd-add-cart-btn ${addedToCart ? "is-added" : ""}`}
+          onClick={handleAddToCart}
+          disabled={!inStock}
+        >
+          <ShoppingCart size={18} />
+          {!inStock ? "Out of Stock" : addedToCart ? "Added!" : "Add to Cart"}
+        </button>
+      </div>
 
       <footer className="pd-footer">
         <Link to="/">

@@ -1,42 +1,52 @@
-
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { ImageOff } from "lucide-react";
 
-const API_URL = "http://localhost:5000/api";
+import { API_URL } from "../services/api";
+import "./ProductCard.css";
+
+const money = (value) =>
+  `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 export default function ProductCard({ product }) {
-  const imageUrl = `${API_URL}/products/${product.id}/image`;
+  // Stores the id that failed, so a reused card retries for a new product.
+  const [failedId, setFailedId] = useState(null);
+
+  const showImage = product.image_type && failedId !== product.id;
+  const price = Number(product.price || 0);
+  const mrp = Number(product.mrp || 0);
+  const discounted = mrp > price;
 
   return (
-    <article className="product-card">
-      <div className="product-image">
-        {product.image_type ? (
+    <article className="pc-card">
+      <div className="pc-image">
+        {showImage ? (
           <img
-            src={imageUrl}
+            src={`${API_URL}/products/${product.id}/image`}
             alt={product.name}
             loading="lazy"
-            onError={(e) => {
-              e.currentTarget.style.display = "none";
-              e.currentTarget.nextSibling.style.display = "block";
-            }}
+            onError={() => setFailedId(product.id)}
           />
-        ) : null}
-
-        <div style={{ display: "none" }}>
-          <ImageOff size={35} />
-        </div>
+        ) : (
+          <div className="pc-placeholder">
+            <ImageOff size={34} />
+            <span>Image unavailable</span>
+          </div>
+        )}
+        {discounted && (
+          <span className="pc-off">{Math.round((1 - price / mrp) * 100)}% off</span>
+        )}
       </div>
 
-      <div className="product-info">
-        <h3>{product.name}</h3>
-
-        <p className="product-description">
-          {product.description || "No description available"}
-        </p>
-
-        <div className="product-price">
-          ₹{Number(product.price).toLocaleString("en-IN", {
-            minimumFractionDigits: 2
-          })}
+      <div className="pc-info">
+        <h3 className="pc-name">
+          {/* This link stretches over the whole card */}
+          <Link to={`/products/${product.id}`}>{product.name}</Link>
+        </h3>
+        <p className="pc-description">{product.description || "No description available"}</p>
+        <div className="pc-price">
+          <strong>{money(price)}</strong>
+          {discounted && <del>{money(mrp)}</del>}
         </div>
       </div>
     </article>

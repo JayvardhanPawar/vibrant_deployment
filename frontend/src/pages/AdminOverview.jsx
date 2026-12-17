@@ -104,6 +104,7 @@ const number = (value) => Number(value || 0).toLocaleString("en-IN");
 const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const todayISO = () => localISO(new Date());
 const startISO = () => { const d = new Date(); d.setDate(d.getDate() - 29); return localISO(d); };
+const REFRESH_MS = 60 * 1000;
 const statusColors = { delivered: "#16a05d", cancelled: "#d91f30", pending: "#e9a100", confirmed: "#2b6fd6", processing: "#7b4ddb", shipped: "#0e9aa7", out_for_delivery: "#f06a1d" };
 const spare = ["#8a5a62", "#c2417a", "#5c7c2f", "#4b5bbd"];
 
@@ -122,6 +123,7 @@ export default function AdminOverview() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState(null);
 
   const load = useCallback(async (quiet = false) => {
     try {
@@ -129,6 +131,7 @@ export default function AdminOverview() {
       setError("");
       const result = await apiRequest(`/reports/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
       setData(result);
+      setUpdatedAt(new Date());
     } catch (err) {
       setError(err.message || "Unable to load dashboard analytics.");
     } finally {
@@ -138,6 +141,17 @@ export default function AdminOverview() {
   }, [from, to]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Auto-refresh every minute. Skips while the tab is hidden and catches up on return.
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) load(true); };
+    const timer = setInterval(refresh, REFRESH_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [load]);
 
   const sales = data?.sales || {};
   const products = data?.products || {};
@@ -172,7 +186,8 @@ export default function AdminOverview() {
     <Navbar admin />
     <main className="vdo-wrap">
       <header className="vdo-head">
-        <div><h1>Business Overview</h1><p>Your store performance at a glance.</p></div>
+        <div><h1>Business Overview</h1><p>Your store performance at a glance.</p>
+          <p style={{fontSize:12}}>Auto-refreshes every minute{updatedAt ? ` · Last updated ${updatedAt.toLocaleTimeString("en-IN")}` : ""}</p></div>
         <div className="vdo-actions">
           <label className="vdo-select"><CalendarDays size={14} style={{verticalAlign:"middle",marginRight:7}}/><input aria-label="From date" type="date" value={from} max={to} onChange={e=>setFrom(e.target.value)} /></label>
           <label className="vdo-select"><span style={{marginRight:7}}>To</span><input aria-label="To date" type="date" value={to} min={from} max={todayISO()} onChange={e=>setTo(e.target.value)} /></label>
@@ -261,7 +276,7 @@ export default function AdminOverview() {
               <Link className="vdo-link" to="/admin/reports"><TrendingUp size={15}/> Full reports</Link>
               <Link className="vdo-link" to="/admin/audit-logs"><CheckCircle2 size={15}/> Audit logs</Link>
             </div>
-            <p className="vdo-sub" style={{marginTop:15}}>Analytics shown for {from} to {to}. Data refreshes when you change the range or press Refresh.</p>
+            <p className="vdo-sub" style={{marginTop:15}}>Analytics shown for {from} to {to}. Data refreshes every minute, when you change the range, or when you press Refresh.</p>
           </article>
         </section>
       </>}

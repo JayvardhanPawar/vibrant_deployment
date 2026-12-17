@@ -1,4 +1,4 @@
-import { Printer, Droplets, Disc3, Cable } from "lucide-react";
+import { Printer, Droplets, Disc3, Cable, Sparkles, BadgePercent } from "lucide-react";
 
 export const categories = [
   {
@@ -24,6 +24,18 @@ export const categories = [
     description: "Parts and printer accessories",
     icon: Cable,
     keywords: ["cable", "tray", "roller", "maintenance", "accessory", "adapter"],
+  },
+  {
+    name: "New Arrivals",
+    description: "Latest products in store",
+    icon: Sparkles,
+    keywords: [],
+  },
+  {
+    name: "Best Offers",
+    description: "Top deals and savings",
+    icon: BadgePercent,
+    keywords: [],
   },
 ];
 

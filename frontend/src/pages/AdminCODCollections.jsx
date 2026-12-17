@@ -87,6 +87,14 @@ const css = `
 .cod-search{width:320px;max-width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
 .cod-search:focus,.cod-review textarea:focus{outline:2px solid rgba(215,25,45,.25);border-color:var(--red)}
 
+.cod-dates{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}
+.cod-field{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.cod-field input{height:40px;min-width:160px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:14px "DM Sans",system-ui,sans-serif}
+.cod-field input:focus{outline:2px solid rgba(215,25,45,.25);border-color:var(--red)}
+.cod-quick{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.cod-quick button{height:40px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 13px;font:inherit;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer}
+.cod-quick button.active{background:var(--red);border-color:var(--red);color:#fff}
+
 .cod-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1.2fr) 70px 100px 125px 16px;gap:14px;align-items:center;padding:0 18px}
 .cod-columns{min-height:36px;background:var(--soft);color:var(--dark);font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;border-bottom:1px solid var(--line)}
 .cod-item+.cod-item{border-top:1px solid var(--line)}
@@ -139,7 +147,8 @@ const css = `
 }
 @media(max-width:600px){
  .cod-wrap{padding:18px 12px 50px}
- .cod-controls,.cod-search{width:100%}
+ .cod-controls,.cod-search,.cod-field,.cod-field input{width:100%}
+ .cod-quick{margin-left:0}
  .cod-columns{display:none}
  .cod-row{grid-template-columns:minmax(0,1fr) auto auto 14px;gap:9px;padding:0 13px}
  .cod-hide-sm{display:none}
@@ -168,6 +177,8 @@ export default function AdminCODCollections() {
   const [collections, setCollections] = useState([]);
   const [status, setStatus] = useState("all");
   const [search, setSearch] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [notes, setNotes] = useState({});
   const [noteError, setNoteError] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -193,18 +204,29 @@ export default function AdminCODCollections() {
     load();
   }, [load]);
 
+  // Filter by submitted date, using the IST calendar day.
+  const dated = useMemo(
+    () =>
+      collections.filter(item => {
+        if (!from && !to) return true;
+        const day = getISTDateKey(item.created_at);
+        return day !== "" && (!from || day >= from) && (!to || day <= to);
+      }),
+    [collections, from, to]
+  );
+
   const counts = useMemo(
     () => ({
-      submitted: collections.filter(x => x.collection_status === "submitted"),
-      verified: collections.filter(x => x.collection_status === "verified"),
-      rejected: collections.filter(x => x.collection_status === "rejected")
+      submitted: dated.filter(x => x.collection_status === "submitted"),
+      verified: dated.filter(x => x.collection_status === "verified"),
+      rejected: dated.filter(x => x.collection_status === "rejected")
     }),
-    [collections]
+    [dated]
   );
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (status === "all" ? collections : counts[status] || []).filter(item =>
+    return (status === "all" ? dated : counts[status] || []).filter(item =>
       [
         item.order_number,
         item.customer_name,
@@ -215,7 +237,7 @@ export default function AdminCODCollections() {
         item.transaction_reference
       ].some(value => String(value || "").toLowerCase().includes(q))
     );
-  }, [collections, counts, status, search]);
+  }, [dated, counts, status, search]);
 
   const total = list => list.reduce((sum, item) => sum + Number(item.amount || 0), 0);
 
@@ -258,10 +280,19 @@ export default function AdminCODCollections() {
   }
 
   const filters = [
-    ["all", "All", "Total collections", collections],
+    ["all", "All", "Total collections", dated],
     ["submitted", "Pending", "Awaiting verification", counts.submitted],
     ["verified", "Verified", "Verified", counts.verified],
     ["rejected", "Rejected", "Rejected", counts.rejected]
+  ];
+
+  const today = getISTDateKey(new Date());
+  const daysAgo = n => getISTDateKey(new Date(Date.now() - n * 24 * 60 * 60 * 1000));
+  const ranges = [
+    ["All time", "", ""],
+    ["Today", today, today],
+    ["Last 7 days", daysAgo(6), today],
+    ["Last 30 days", daysAgo(29), today]
   ];
 
   return (
@@ -323,6 +354,30 @@ export default function AdminCODCollections() {
               placeholder="Search order, customer, staff or UPI reference…"
               aria-label="Search COD collections"
             />
+          </div>
+
+          <div className="cod-dates">
+            <label className="cod-field">
+              From date
+              <input type="date" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} />
+            </label>
+            <label className="cod-field">
+              To date
+              <input type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} />
+            </label>
+            <div className="cod-quick">
+              {ranges.map(([name, start, end]) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={from === start && to === end ? "active" : ""}
+                  aria-pressed={from === start && to === end}
+                  onClick={() => { setFrom(start); setTo(end); }}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
           </div>
 
           {loading && !collections.length ? (

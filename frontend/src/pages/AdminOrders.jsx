@@ -37,6 +37,18 @@ const matches = (order, value) => {
   return order.order_status === value || order.shipping_status === value;
 };
 
+// Local calendar date (not UTC), so early-morning orders fall on the right day.
+const localDay = value => {
+  const d = new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+const daysAgo = n => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return localDay(d);
+};
+
 const css = `
 .cod{--red:#d7192d;--dark:#8f1020;--line:#f3d3d7;--ink:#321418;--muted:#8a5f65;--soft:#fff5f6;min-height:100vh;background:#fff;color:var(--ink);font:14px "DM Sans",system-ui,sans-serif}
 .cod *{box-sizing:border-box}
@@ -61,9 +73,14 @@ const css = `
 
 .cod-panel{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .cod-controls{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}
-.cod-tabs{display:flex;gap:3px;flex-wrap:wrap;background:var(--soft);padding:4px;border-radius:11px}
-.cod-tabs button{border:0;background:transparent;border-radius:8px;padding:8px 13px;font:inherit;font-weight:700;color:var(--muted);cursor:pointer}
-.cod-tabs button.active{background:var(--red);color:#fff}
+.cod-filters{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.cod-field{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.cod-field input,.cod-field select{height:40px;min-width:160px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:14px "DM Sans",system-ui,sans-serif}
+.cod-field input:focus,.cod-field select:focus{outline:2px solid rgba(215,25,45,.25);border-color:var(--red)}
+.cod-quick{display:flex;gap:6px;flex-wrap:wrap;align-items:center;width:100%}
+.cod-quick button{border:1px solid var(--line);background:#fff;border-radius:20px;padding:6px 13px;font:inherit;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer}
+.cod-quick button.active{background:var(--red);border-color:var(--red);color:#fff}
+.cod-quick span{margin-left:auto;color:var(--muted);font-size:13px}
 .cod-search{width:320px;max-width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff}
 .cod-search:focus,.cod-review textarea:focus{outline:2px solid rgba(215,25,45,.25);border-color:var(--red)}
 
@@ -119,7 +136,7 @@ const css = `
 }
 @media(max-width:600px){
  .cod-wrap{padding:18px 12px 50px}
- .cod-controls,.cod-search{width:100%}
+ .cod-controls,.cod-search,.cod-filters,.cod-field{width:100%}
  .cod-columns{display:none}
  .cod-row{grid-template-columns:minmax(0,1fr) auto auto 14px;gap:9px;padding:0 13px}
  .cod-hide-sm{display:none}
@@ -159,6 +176,8 @@ export default function AdminOrders() {
   const [orders, setOrders] = useState([]);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [expanded, setExpanded] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -210,10 +229,16 @@ export default function AdminOrders() {
     }
   }
 
-  const countFor = value => orders.filter(order => matches(order, value)).length;
+  const dated = orders.filter(o => {
+    if (!from && !to) return true;
+    if (!o.created_at) return false;
+    const day = localDay(o.created_at);
+    return (!from || day >= from) && (!to || day <= to);
+  });
+  const countFor = value => dated.filter(order => matches(order, value)).length;
 
   const needle = query.trim().toLowerCase();
-  const shown = orders.filter(
+  const shown = dated.filter(
     o =>
       matches(o, filter) &&
       [o.order_number, o.customer_name, o.customer_email, o.customer_mobile]
@@ -221,6 +246,21 @@ export default function AdminOrders() {
         .toLowerCase()
         .includes(needle)
   );
+
+  const today = daysAgo(0);
+  const ranges = [
+    ["All time", "", ""],
+    ["Today", today, today],
+    ["Last 7 days", daysAgo(6), today],
+    ["Last 30 days", daysAgo(29), today]
+  ];
+  const hasFilters = filter !== "all" || from || to || query;
+  const clearFilters = () => {
+    setFilter("all");
+    setFrom("");
+    setTo("");
+    setQuery("");
+  };
 
   const cards = [
     ["all", "Total orders"],
@@ -265,18 +305,25 @@ export default function AdminOrders() {
 
         <section className="cod-panel">
           <div className="cod-controls">
-            <div className="cod-tabs" role="group" aria-label="Filter by status">
-              {["all", ...STATUSES].map(value => (
-                <button
-                  key={value}
-                  type="button"
-                  className={filter === value ? "active" : ""}
-                  aria-pressed={filter === value}
-                  onClick={() => setFilter(value)}
-                >
-                  {label(value)} ({countFor(value)})
-                </button>
-              ))}
+            <div className="cod-filters">
+              <label className="cod-field">
+                Status
+                <select value={filter} onChange={e => setFilter(e.target.value)}>
+                  {["all", "in_progress", ...STATUSES].map(value => (
+                    <option key={value} value={value}>
+                      {value === "all" ? "All statuses" : label(value)} ({countFor(value)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="cod-field">
+                From date
+                <input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} />
+              </label>
+              <label className="cod-field">
+                To date
+                <input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} />
+              </label>
             </div>
             <input
               type="search"
@@ -286,13 +333,28 @@ export default function AdminOrders() {
               placeholder="Search order, customer, email or mobile…"
               aria-label="Search orders"
             />
+            <div className="cod-quick">
+              {ranges.map(([name, start, end]) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={from === start && to === end ? "active" : ""}
+                  aria-pressed={from === start && to === end}
+                  onClick={() => { setFrom(start); setTo(end); }}
+                >
+                  {name}
+                </button>
+              ))}
+              {hasFilters && <button type="button" onClick={clearFilters}>✕ Clear filters</button>}
+              <span>Showing {shown.length} of {orders.length} orders</span>
+            </div>
           </div>
 
           {loading && !orders.length ? (
             <p className="cod-empty">Loading orders…</p>
           ) : !shown.length ? (
             <p className="cod-empty">
-              {needle ? "No orders match your search." : "No orders found for this filter."}
+              {needle ? "No orders match your search." : "No orders found for these filters."}
             </p>
           ) : (
             <>

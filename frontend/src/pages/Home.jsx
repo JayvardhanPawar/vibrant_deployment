@@ -6,8 +6,18 @@ import CategorySection from "../components/home/CategorySection";
 import FeaturedProducts from "../components/home/FeaturedProducts";
 import ProductCatalog from "../components/home/ProductCatalog";
 import BottomBanner from "../components/home/BottomBanner";
-import StoreFooter from "../components/home/StoreFooter";
-import { categories, scrollToCatalog } from "../components/home/homeData";
+import CategoryTicker from "../components/home/CategoryTicker";
+import PrinterFinder from "../components/home/PrinterFinder";
+import {
+  Offers,
+  BestDeals,
+  NewArrivals,
+  BudgetPicks,
+  Brands,
+  Highlights,
+} from "../components/home/DealSections";
+import { getBestOffers, getNewArrivals } from "../components/home/productGroups";
+import { scrollToCatalog } from "../components/home/homeData";
 import useProducts from "../hooks/useProducts";
 import "./Home.css";
 import Footer from "../components/Footer";
@@ -37,13 +47,18 @@ export default function Home() {
 
     const selectedCategories = categoryMap[activeCategory];
 
-    return products.filter((product) => {
+    // These two groups come from product ticks, not from the category field.
+    const groups = { "New Arrivals": getNewArrivals, "Best Offers": getBestOffers };
+    const list = groups[activeCategory]?.(products) ?? products;
+
+    return list.filter((product) => {
       const searchableText = [
         product.name,
         product.description,
         product.brand,
         product.model,
         product.category,
+        JSON.stringify(product.specifications || ""),
       ]
         .filter(Boolean)
         .join(" ")
@@ -79,6 +94,11 @@ export default function Home() {
     if (value && activeCategory !== "All") setActiveCategory("All");
   }
 
+  function searchCatalog(query) {
+    handleSearchChange(query);
+    scrollToCatalog();
+  }
+
   function clearFilters() {
     setSearch("");
     setActiveCategory("All");
@@ -91,8 +111,13 @@ export default function Home() {
       <Navbar />
       <main>
         <HeroSection onChooseCategory={chooseCategory} />
+        <CategoryTicker />
         <BenefitsBar />
+        <Offers onSearch={searchCatalog} />
+        <BestDeals products={products} />
         <CategorySection activeCategory={activeCategory} onChooseCategory={chooseCategory} />
+        <NewArrivals products={products} />
+        <BudgetPicks products={products} />
         {/* {showFeatured && <FeaturedProducts products={featuredProducts} />} */}
         <ProductCatalog
           products={products}
@@ -108,6 +133,9 @@ export default function Home() {
           onRefresh={() => loadProducts(true)}
           onRetry={() => loadProducts()}
         />
+        <Brands products={products} onSearch={searchCatalog} />
+        <PrinterFinder onFind={searchCatalog} />
+        <Highlights />
         <BottomBanner />
       </main>
       <Footer />

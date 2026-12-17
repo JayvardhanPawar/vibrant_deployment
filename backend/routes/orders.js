@@ -1121,11 +1121,11 @@ router.post("/:id/cancel", requireCustomer, async (req, res) => {
     await markPendingPaymentCancelled(connection, orderId);
 
     await connection.query(
-      `UPDATE order_shipping_quotes
-       SET quote_status = 'superseded'
-       WHERE order_id = ? AND quote_status = 'sent'`,
-      [orderId]
-    );
+  `UPDATE order_shipping_quotes
+   SET response = 'expired'
+   WHERE order_id = ? AND response = 'pending'`,
+  [orderId]
+);
 
     await addStatusHistory(
       connection,

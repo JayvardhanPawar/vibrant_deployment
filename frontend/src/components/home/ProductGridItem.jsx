@@ -377,7 +377,7 @@ function CardContent({ product }) {
     : 0;
   const rating = Number(product.rating);
   const reviews = pick(product, ["reviews", "reviewCount"]);
-  const stock = pick(product, ["stock", "quantity"]);
+  const stock = pick(product, ["stock_quantity", "stock", "quantity"]);
   const inStock =
     product.inStock !== undefined
       ? Boolean(product.inStock)

@@ -4,7 +4,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Plus, Trash2, LogOut, Package, ImagePlus, Pencil,
   Eye, EyeOff, X, Search, ChevronLeft, ChevronRight,
-  AlertTriangle, ArrowLeft
+  AlertTriangle, ArrowLeft, FileJson, Upload, CheckCircle2, AlertCircle, XCircle,
+  Download, FileText
 } from "lucide-react";
 import Navbar from "../components/Navbar";
 
@@ -405,9 +406,39 @@ const css = `
   .adm-actions .adm-btn-danger { grid-column: 1 / -1; }
   .adm-banner-actions .adm-btn { font-size: 13px; gap: 6px; }
 }
+/* ---------- Highlight checkboxes ---------- */
+.adm-check { display: flex; align-items: center; gap: 14px; padding: 16px; border: 1.5px solid var(--line); border-radius: 14px; background: #fffafa; cursor: pointer; }
+.adm-check:hover { border-color: var(--a1); }
+.adm .adm-check input { width: 22px; min-width: 22px; height: 22px; padding: 0; accent-color: var(--a1); cursor: pointer; }
+.adm-check strong, .adm-check small { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .adm *, .adm *::before, .adm *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------- JSON bulk product importer ---------- */
+.adm-import-tabs { display:flex; gap:10px; flex-wrap:wrap; margin:0 0 20px; }
+.adm-import-tab { display:inline-flex; align-items:center; gap:9px; min-height:44px; padding:0 18px; border:1.5px solid var(--line); border-radius:12px; background:#fff; color:var(--muted); font:inherit; font-weight:750; cursor:pointer; }
+.adm-import-tab.active { border-color:var(--a1); background:var(--soft); color:var(--a2); }
+.adm-json-layout { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr); gap:20px; align-items:start; }
+.adm-json-editor { min-height:420px; width:100%; font-family:ui-monospace,SFMono-Regular,Menlo,monospace !important; font-size:12.5px !important; line-height:1.65 !important; white-space:pre; tab-size:2; }
+.adm-file-drop { display:flex; align-items:center; gap:14px; padding:18px; border:1.5px dashed #eba5ab; border-radius:14px; background:#fff6f6; color:var(--a2); cursor:pointer; }
+.adm-file-drop strong,.adm-file-drop small { display:block; }
+.adm-file-drop small { color:var(--muted); margin-top:3px; }
+.adm-import-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:16px 0; }
+.adm-import-stat { padding:14px; border:1px solid var(--line); border-radius:13px; background:#fff; }
+.adm-import-stat strong { display:block; color:var(--a3); font-size:24px; }
+.adm-import-stat small { color:var(--muted); font-size:12px; }
+.adm-import-list { display:flex; flex-direction:column; gap:9px; max-height:420px; overflow:auto; }
+.adm-import-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:#fff; }
+.adm-import-row strong { display:block; color:var(--ink); font-size:13px; }
+.adm-import-row small { display:block; margin-top:3px; color:var(--muted); font-size:11px; }
+.adm-import-row .ok { color:var(--ok); }
+.adm-import-row .bad { color:var(--a2); }
+.adm-import-help { margin:0; padding-left:18px; color:var(--muted); font-size:13px; line-height:1.8; }
+.adm-import-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+@media(max-width:900px) { .adm-json-layout { grid-template-columns:1fr; } }
+@media(max-width:720px) { .adm-import-summary { grid-template-columns:repeat(3,minmax(0,1fr)); } .adm-import-stat { padding:10px; } .adm-import-stat strong { font-size:20px; } .adm-json-editor { min-height:320px; } }
+
 `;
 
 const initialForm = {
@@ -431,7 +462,9 @@ const initialForm = {
   stock_quantity: "0",
   warranty: "",
   description: "",
-  specifications: "[]"
+  specifications: "[]",
+  is_new_arrival: "0",
+  is_best_offer: "0"
 };
 
 const KNOWN_BRANDS = ["Canon", "HP", "Epson", "Brother", "Ricoh", "Kyocera", "Xerox", "Pantum", "Zebra", "TSC"];
@@ -468,6 +501,154 @@ function readSpecificationSections(specifications) {
   }));
 }
 
+
+const PRODUCT_JSON_TEMPLATE = {
+  products: [
+    {
+      name: "HP LaserJet Enterprise MFP",
+      category: "Printers",
+      brand: "HP",
+      model: "M430f",
+      sku: "HP-M430F-001",
+      homepage: { is_new_arrival: 1, is_best_offer: 0 },
+      classification: {
+        technology: "Laser",
+        printer_type: "Mono",
+        paper_format: "A4",
+        function_type: "Multifunction"
+      },
+      pricing: { mrp: 45000, price: 39999, delivery_charge: 0 },
+      return_policy: {
+        refund_enabled: 1,
+        refund_days: 7,
+        replacement_enabled: 1,
+        replacement_days: 7
+      },
+      inventory: { stock_quantity: 15, warranty: "1 Year Onsite Warranty" },
+      description: "Professional monochrome multifunction printer.",
+      specifications: [
+        {
+          title: "General",
+          fields: [
+            { label: "Technology", type: "text", value: "Laser" },
+            { label: "Print Speed", type: "text", value: "40 ppm" }
+          ]
+        },
+        {
+          title: "Connectivity",
+          fields: [
+            { label: "USB", type: "text", value: "Yes" },
+            { label: "Ethernet", type: "text", value: "Yes" }
+          ]
+        }
+      ],
+      image: "hp-m430f.jpg"
+    }
+  ]
+};
+
+const importResultCss = `
+.irm-back { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 18px; background: rgba(59, 12, 18, .55); backdrop-filter: blur(4px); animation: irm-fade .2s ease both; }
+.irm-box { width: min(460px, 100%); max-height: calc(100vh - 36px); overflow-y: auto; padding: 30px 26px 24px; border-radius: 24px; background: #fff; text-align: center; box-shadow: 0 40px 70px -30px rgba(0,0,0,.6); animation: irm-pop .35s cubic-bezier(.22,1,.36,1) both; }
+.irm-icon { display: grid; place-items: center; width: 76px; height: 76px; margin: 0 auto 16px; border-radius: 50%; }
+.irm-icon.ok { background: #effaf3; color: #14753f; }
+.irm-icon.warn { background: #fff8e8; color: #8a5b00; }
+.irm-icon.bad { background: #fdecee; color: #b3121f; }
+.irm-box h3 { margin: 0 0 6px; color: #3b1f23; font-size: 22px; }
+.irm-box p { margin: 0; color: #7c5b5f; line-height: 1.5; }
+.irm-fails { max-height: 180px; overflow-y: auto; margin: 18px 0 0; padding: 0; list-style: none; text-align: left; }
+.irm-fails li { margin-top: 8px; padding: 10px 12px; border: 1px solid #f7c9ce; border-radius: 12px; background: #fff6f6; font-size: 13px; color: #b3121f; overflow-wrap: anywhere; }
+.irm-fails strong { display: block; color: #3b1f23; }
+.irm-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.irm-actions .adm-btn { flex: 1 1 160px; }
+@keyframes irm-fade { from { opacity: 0; } }
+@keyframes irm-pop { from { opacity: 0; transform: translateY(20px) scale(.95); } }
+`;
+
+function ImportResultModal({ result, onClose, onViewProducts }) {
+  useEffect(() => {
+    if (!result) return;
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [result, onClose]);
+
+  if (!result) return null;
+
+  const { imported, failed } = result;
+  const plural = (n) => `${n} product${n === 1 ? "" : "s"}`;
+  const type = !failed.length ? "ok" : imported ? "warn" : "bad";
+  const Icon = { ok: CheckCircle2, warn: AlertTriangle, bad: XCircle }[type];
+  const title = { ok: "Import successful!", warn: "Partly imported", bad: "Import failed" }[type];
+
+  return (
+    <div className="irm-back">
+      <style>{importResultCss}</style>
+      <div className="irm-box" role="dialog" aria-modal="true" aria-labelledby="irm-title">
+        <div className={`irm-icon ${type}`}><Icon size={40} /></div>
+        <h3 id="irm-title">{title}</h3>
+        <p>
+          {plural(imported)} added{failed.length > 0 && `, ${failed.length} failed`}.
+        </p>
+
+        {failed.length > 0 && (
+          <ul className="irm-fails">
+            {failed.map((item, i) => (
+              <li key={i}><strong>{item.name}</strong>{item.message}</li>
+            ))}
+          </ul>
+        )}
+
+        <div className="irm-actions">
+          <button type="button" className="adm-btn" onClick={onClose} autoFocus>
+            {failed.length ? "Close" : "Import more"}
+          </button>
+          {imported > 0 && (
+            <button type="button" className="adm-btn adm-btn-primary" onClick={onViewProducts}>
+              View products
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function normaliseImportProduct(product) {
+  const homepage = product.homepage || {};
+  const classification = product.classification || {};
+  const pricing = product.pricing || {};
+  const policy = product.return_policy || {};
+  const inventory = product.inventory || {};
+  return {
+    name: String(product.name || "").trim(),
+    category: String(product.category || "").trim(),
+    brand: String(product.brand || "").trim(),
+    model: String(product.model || "").trim(),
+    sku: String(product.sku || "").trim(),
+    is_new_arrival: String(homepage.is_new_arrival ?? product.is_new_arrival ?? 0),
+    is_best_offer: String(homepage.is_best_offer ?? product.is_best_offer ?? 0),
+    technology: String(classification.technology || product.technology || ""),
+    printer_type: String(classification.printer_type || product.printer_type || ""),
+    paper_format: String(classification.paper_format || product.paper_format || ""),
+    function_type: String(classification.function_type || product.function_type || ""),
+    mrp: pricing.mrp ?? product.mrp ?? "",
+    price: pricing.price ?? product.price ?? "",
+    delivery_charge: pricing.delivery_charge ?? product.delivery_charge ?? 0,
+    refund_enabled: String(policy.refund_enabled ?? product.refund_enabled ?? 1),
+    refund_days: String(policy.refund_days ?? product.refund_days ?? 7),
+    replacement_enabled: String(policy.replacement_enabled ?? product.replacement_enabled ?? 0),
+    replacement_days: String(policy.replacement_days ?? product.replacement_days ?? 7),
+    stock_quantity: inventory.stock_quantity ?? product.stock_quantity ?? 0,
+    warranty: String(inventory.warranty ?? product.warranty ?? ""),
+    description: String(product.description || ""),
+    specifications: Array.isArray(product.specifications)
+      ? product.specifications
+      : (product.specifications?.sections || []),
+    image: String(product.image || "")
+  };
+}
+
 export default function AdminDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -484,6 +665,17 @@ export default function AdminDashboard() {
   const [busyProductId, setBusyProductId] = useState(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  const [importResult, setImportResult] = useState(null);
+
+  // JSON bulk-import state
+  const [addMode, setAddMode] = useState("manual");
+  const [jsonText, setJsonText] = useState(JSON.stringify(PRODUCT_JSON_TEMPLATE, null, 2));
+  const [jsonProducts, setJsonProducts] = useState([]);
+  const [jsonImages, setJsonImages] = useState([]);
+  const [jsonErrors, setJsonErrors] = useState([]);
+  const [jsonStatus, setJsonStatus] = useState([]);
+  const [jsonBusy, setJsonBusy] = useState(false);
 
 
   async function loadProducts() {
@@ -589,6 +781,7 @@ export default function AdminDashboard() {
     setSpecSections([{ title: "General", fields: [{ label: "", type: "text", value: "" }] }]);
     setImage(null);
     setPreview("");
+    setAddMode("manual");
     const imageInput = document.getElementById("product-image");
     if (imageInput) imageInput.value = "";
   }
@@ -621,7 +814,9 @@ export default function AdminDashboard() {
         product.specifications?.sections || [],
         null,
         2
-      )
+      ),
+      is_new_arrival: Number(product.is_new_arrival) ? "1" : "0",
+      is_best_offer: Number(product.is_best_offer) ? "1" : "0"
     });
     setSpecSections(readSpecificationSections(product.specifications));
     setImage(null);
@@ -809,6 +1004,191 @@ export default function AdminDashboard() {
     }
   }
 
+
+  function parseProductJson() {
+    setJsonErrors([]);
+    setJsonStatus([]);
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (err) {
+      setJsonProducts([]);
+      setJsonErrors([`Invalid JSON: ${err.message}`]);
+      return;
+    }
+
+    const rows = Array.isArray(parsed) ? parsed : parsed.products;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      setJsonProducts([]);
+      setJsonErrors(['JSON must contain a non-empty "products" array, or be an array of products.']);
+      return;
+    }
+
+    const knownSkus = new Set(products.map((p) => String(p.sku || "").trim().toLowerCase()).filter(Boolean));
+    const batchSkus = new Set();
+    const errors = [];
+    const prepared = rows.map((raw, index) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        errors.push(`Product ${index + 1}: each product must be a JSON object.`);
+        return null;
+      }
+      const p = normaliseImportProduct(raw);
+      const rowErrors = [];
+      if (!p.name) rowErrors.push("name is required");
+      if (!p.category) rowErrors.push("category is required");
+      if (!p.brand) rowErrors.push("brand is required");
+      if (!Number.isFinite(Number(p.price)) || Number(p.price) <= 0) rowErrors.push("valid pricing.price is required");
+      if (p.mrp !== "" && (!Number.isFinite(Number(p.mrp)) || Number(p.mrp) < Number(p.price))) rowErrors.push("MRP must be >= selling price");
+      if (!Number.isInteger(Number(p.stock_quantity)) || Number(p.stock_quantity) < 0) rowErrors.push("inventory.stock_quantity must be a non-negative integer");
+      if (!Array.isArray(p.specifications) || !p.specifications.some((s) =>
+        s && String(s.title || "").trim() &&
+        Array.isArray(s.fields) && s.fields.some((f) => String(f.label || "").trim() && String(f.value ?? "").trim())
+      )) rowErrors.push("at least one specification section with a label and value is required");
+      if (!p.image) rowErrors.push("image filename is required");
+      if (p.sku) {
+        const sku = p.sku.toLowerCase();
+        if (knownSkus.has(sku)) rowErrors.push(`SKU "${p.sku}" already exists`);
+        if (batchSkus.has(sku)) rowErrors.push(`SKU "${p.sku}" is duplicated in this JSON`);
+        batchSkus.add(sku);
+      }
+      if (rowErrors.length) errors.push(`Product ${index + 1} (${p.name || "unnamed"}): ${rowErrors.join("; ")}`);
+      return { ...p, _index: index, _errors: rowErrors };
+    });
+
+    setJsonProducts(prepared.filter(Boolean));
+    setJsonErrors(errors);
+    if (!errors.length) {
+      setJsonStatus(prepared.map((p) => ({
+        name: p.name, sku: p.sku, status: "Ready", message: `₹${Number(p.price).toLocaleString("en-IN")} · ${p.category}`
+      })));
+    } else {
+      setJsonStatus(prepared.filter(Boolean).map((p) => ({
+        name: p.name || `Product ${p._index + 1}`,
+        sku: p.sku,
+        status: p._errors.length ? "Needs correction" : "Ready",
+        message: p._errors.join("; ") || `₹${Number(p.price).toLocaleString("en-IN")}`
+      })));
+    }
+  }
+
+  function downloadJsonTemplate() {
+    const blob = new Blob([JSON.stringify(PRODUCT_JSON_TEMPLATE, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "vib-ecom-products-template.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleJsonFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setJsonText(String(reader.result || ""));
+      setJsonProducts([]);
+      setJsonErrors([]);
+      setJsonStatus([]);
+    };
+    reader.onerror = () => setJsonErrors(["Could not read the selected JSON file."]);
+    reader.readAsText(file);
+    event.target.value = "";
+  }
+
+  function handleJsonImages(event) {
+    setJsonImages(Array.from(event.target.files || []));
+  }
+
+  async function importJsonProducts() {
+    if (!jsonProducts.length || jsonErrors.length) {
+      setJsonErrors((current) => current.length ? current : ["Validate the JSON before importing."]);
+      return;
+    }
+    const imageMap = new Map(jsonImages.map((file) => [file.name.toLowerCase(), file]));
+    const missingImages = jsonProducts.filter((p) => !imageMap.has(p.image.toLowerCase()));
+    if (missingImages.length) {
+      setJsonErrors(missingImages.map((p) => `${p.name}: image file "${p.image}" was not selected.`));
+      return;
+    }
+
+    setJsonBusy(true);
+    setImportResult(null);
+    setJsonStatus([]);
+    setJsonErrors([]);
+    const results = [];
+    for (const p of jsonProducts) {
+      try {
+        const formData = new FormData();
+        const values = {
+          name: p.name,
+          category: p.category,
+          brand: p.brand,
+          model: p.model,
+          sku: p.sku,
+          mrp: p.mrp === "" ? "" : String(p.mrp),
+          price: String(p.price),
+          delivery_charge: String(p.delivery_charge),
+          refund_enabled: p.refund_enabled,
+          replacement_enabled: p.replacement_enabled,
+          refund_days: p.refund_days,
+          replacement_days: p.replacement_days,
+          stock_quantity: String(p.stock_quantity),
+          warranty: p.warranty,
+          description: p.description,
+          is_new_arrival: p.is_new_arrival === "true" ? "1" : p.is_new_arrival,
+          is_best_offer: p.is_best_offer === "true" ? "1" : p.is_best_offer
+        };
+        Object.entries(values).forEach(([key, value]) => formData.append(key, value));
+
+        const classification = [
+          ["Technology", p.technology],
+          ["Printer Type", p.printer_type],
+          ["Paper Format", p.paper_format],
+          ["Function", p.function_type]
+        ].filter(([, value]) => value);
+
+        const sections = p.specifications.map((section) => ({
+          title: String(section.title || "").trim(),
+          fields: (section.fields || [])
+            .map((field) => ({
+              label: String(field.label || "").trim(),
+              type: "text",
+              value: String(field.value ?? "").trim()
+            }))
+            .filter((field) => field.label && field.value)
+        })).filter((section) => section.title && section.fields.length);
+
+        if (classification.length) {
+          sections.unshift({
+            title: "Product Classification",
+            fields: classification.map(([label, value]) => ({ label, type: "text", value }))
+          });
+        }
+        formData.set("specifications", JSON.stringify(sections));
+        formData.append("image", imageMap.get(p.image.toLowerCase()));
+
+        await apiRequest("/products", { method: "POST", body: formData });
+        results.push({ name: p.name, sku: p.sku, status: "Imported", message: "Product saved successfully." });
+      } catch (err) {
+        results.push({ name: p.name, sku: p.sku, status: "Failed", message: err.message || "Import failed." });
+      }
+      setJsonStatus([...results, ...jsonProducts.slice(results.length).map((pending) => ({
+        name: pending.name, sku: pending.sku, status: "Pending", message: "Waiting to import"
+      }))]);
+    }
+
+    const imported = results.filter((r) => r.status === "Imported").length;
+    const failed = results.length - imported;
+    setJsonStatus(results);
+    setSuccess(`JSON import completed: ${imported} imported, ${failed} failed.`);
+    // Keep only failed rows queued, so importing again does not create duplicates
+    setJsonProducts(jsonProducts.filter((_, i) => results[i].status === "Failed"));
+    setImportResult({ imported, failed: results.filter((r) => r.status === "Failed") });
+    await loadProducts();
+    setJsonBusy(false);
+  }
+
   function formatPrice(value) {
     return Number(value || 0).toLocaleString("en-IN", {
       maximumFractionDigits: 2
@@ -933,6 +1313,16 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+            <div className="adm-import-tabs">
+              <button type="button" className={`adm-import-tab ${addMode === "manual" ? "active" : ""}`} onClick={() => setAddMode("manual")}>
+                <Plus size={17} /> Manual Product Entry
+              </button>
+              <button type="button" className={`adm-import-tab ${addMode === "json" ? "active" : ""}`} onClick={() => setAddMode("json")}>
+                <FileJson size={17} /> JSON Bulk Import
+              </button>
+            </div>
+
+            {addMode === "manual" ? (
             <form className="adm-form" onSubmit={handleSubmit}>
               <div className="adm-main">
                 <div className="adm-sec">
@@ -993,6 +1383,35 @@ export default function AdminDashboard() {
                       <input name="sku" value={form.sku} onChange={handleChange}
                         placeholder="Enter product SKU" />
                     </div>
+                  </div>
+                </div>
+
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Home Page Highlights</h3>
+                      <p className="adm-sec-sub">Tick where this product should be featured. It stays in its normal category too.</p>
+                    </div>
+                  </div>
+                  <div className="adm-grid">
+                    {[
+                      ["is_new_arrival", "New Arrival", "Shows under New arrivals"],
+                      ["is_best_offer", "Best Offer", "Shows under Best offers"],
+                    ].map(([name, label, hint]) => (
+                      <label className="adm-check" key={name}>
+                        <input
+                          type="checkbox"
+                          checked={form[name] === "1"}
+                          onChange={(event) =>
+                            setForm((current) => ({ ...current, [name]: event.target.checked ? "1" : "0" }))
+                          }
+                        />
+                        <span>
+                          <strong>{label}</strong>
+                          <small>{hint}</small>
+                        </span>
+                      </label>
+                    ))}
                   </div>
                 </div>
 
@@ -1274,8 +1693,115 @@ export default function AdminDashboard() {
                 </div>
               </aside>
             </form>
+            ) : (
+              <div className="adm-json-layout">
+                <div className="adm-main">
+                  <div className="adm-sec">
+                    <div className="adm-sec-head">
+                      <div>
+                        <h3>JSON Product Data</h3>
+                        <p className="adm-sec-sub">Paste a product array or upload a JSON file. Every product supports all manual-entry sections and nested technical specification groups.</p>
+                      </div>
+                    </div>
+                    <div className="adm-import-actions" style={{ marginTop: 0, marginBottom: 14 }}>
+                      <label className="adm-btn adm-btn-sm">
+                        <Upload size={15} /> Upload JSON
+                        <input type="file" accept=".json,application/json" onChange={handleJsonFile} hidden />
+                      </label>
+                      <button type="button" className="adm-btn adm-btn-sm" onClick={downloadJsonTemplate}>
+                        <Download size={15} /> Download template
+                      </button>
+                    </div>
+                    <textarea
+                      className="adm-json-editor"
+                      value={jsonText}
+                      onChange={(event) => { setJsonText(event.target.value); setJsonProducts([]); setJsonErrors([]); setJsonStatus([]); }}
+                      spellCheck="false"
+                      aria-label="Product JSON data"
+                    />
+                    <div className="adm-import-actions">
+                      <button type="button" className="adm-btn adm-btn-primary" onClick={parseProductJson}>
+                        <CheckCircle2 size={16} /> Validate &amp; Preview
+                      </button>
+                      <button type="button" className="adm-btn" onClick={() => { setJsonText(JSON.stringify(PRODUCT_JSON_TEMPLATE, null, 2)); setJsonProducts([]); setJsonErrors([]); setJsonStatus([]); }}>
+                        Reset example
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="adm-sec">
+                    <div className="adm-sec-head">
+                      <div>
+                        <h3>Product Images</h3>
+                        <p className="adm-sec-sub">Select all image files referenced by the JSON "image" property. The filename must match exactly (case-insensitive).</p>
+                      </div>
+                    </div>
+                    <label className="adm-file-drop">
+                      <ImagePlus size={28} />
+                      <span><strong>Select product images</strong><small>{jsonImages.length ? `${jsonImages.length} image file(s) selected` : "Choose multiple JPG, PNG or WebP files"}</small></span>
+                      <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={handleJsonImages} hidden />
+                    </label>
+                    {jsonImages.length > 0 && <p className="adm-hint">{jsonImages.map((f) => f.name).join(" · ")}</p>}
+                  </div>
+                </div>
+
+                <aside className="adm-aside">
+                  <div className="adm-sec">
+                    <div className="adm-sec-head">
+                      <div>
+                        <h3>Import Guide</h3>
+                        <p className="adm-sec-sub">How the importer works.</p>
+                      </div>
+                    </div>
+                    <ul className="adm-import-help">
+                      <li>Wrap multiple products inside a top-level <code>products</code> array.</li>
+                      <li>Use the same category and brand names as the manual form.</li>
+                      <li>Include at least one specification section with a label and value.</li>
+                      <li>Set <code>image</code> to the exact filename selected above.</li>
+                      <li>Existing and repeated SKUs are blocked during validation.</li>
+                      <li>Products are submitted one at a time through the existing product API.</li>
+                    </ul>
+                  </div>
+                  <div className="adm-save">
+                    <div className="adm-import-summary">
+                      <div className="adm-import-stat"><strong>{jsonProducts.length}</strong><small>Parsed</small></div>
+                      <div className="adm-import-stat"><strong>{jsonErrors.length}</strong><small>Errors</small></div>
+                      <div className="adm-import-stat"><strong>{jsonImages.length}</strong><small>Images</small></div>
+                    </div>
+                    {jsonErrors.length > 0 && (
+                      <div className="adm-alert error">
+                        <strong>Fix these issues before importing:</strong>
+                        <ul>{jsonErrors.map((message, i) => <li key={i}>{message}</li>)}</ul>
+                      </div>
+                    )}
+                    {jsonStatus.length > 0 && (
+                      <div className="adm-import-list">
+                        {jsonStatus.map((item, i) => (
+                          <div className="adm-import-row" key={`${item.sku}-${i}`}>
+                            <div><strong>{item.name}</strong><small>{item.sku || "No SKU"} · {item.message}</small></div>
+                            <small className={item.status === "Imported" || item.status === "Ready" ? "ok" : item.status === "Failed" || item.status === "Needs correction" ? "bad" : ""}>{item.status}</small>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="adm-form-actions">
+                      <button type="button" className="adm-btn adm-btn-primary adm-btn-block" onClick={importJsonProducts} disabled={jsonBusy || !jsonProducts.length || jsonErrors.length > 0}>
+                        {jsonBusy ? `Importing ${jsonStatus.filter((r) => r.status !== "Pending").length} of ${jsonProducts.length}...` : <><FileJson size={17} /> Import {jsonProducts.length} product(s)</>}
+                      </button>
+                    </div>
+                    <p className="adm-save-note">Import uses your existing product creation API. Failed rows are reported separately.</p>
+                  </div>
+                </aside>
+              </div>
+            )}
           </section>
         )}
+
+        <ImportResultModal
+          result={importResult}
+          onClose={() => setImportResult(null)}
+          onViewProducts={() => { setImportResult(null); navigate("/admin/products"); }}
+        />
 
         {isProductsPage && (
           <section>
@@ -1380,6 +1906,8 @@ export default function AdminDashboard() {
                           <strong className="adm-name">{product.name}</strong>
 
                           <div className="adm-chips">
+                            {Number(product.is_new_arrival) === 1 && <span className="adm-chip low">New Arrival</span>}
+                            {Number(product.is_best_offer) === 1 && <span className="adm-chip out">Best Offer</span>}
                             {product.brand && <span className="adm-chip">{product.brand}</span>}
                             {product.model && <span className="adm-chip">Model: {product.model}</span>}
                             {product.sku && <span className="adm-chip">SKU: {product.sku}</span>}

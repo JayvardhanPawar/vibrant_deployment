@@ -1,19 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  Search,
-  SlidersHorizontal,
-  X,
-  ShoppingCart,
-  Package,
-  RefreshCw,
-} from "lucide-react";
+import { Search, SlidersHorizontal, X, ShoppingCart, Package, RefreshCw, Check } from "lucide-react";
 
 import Navbar from "../components/Navbar";
+import Footer from "../components/Footer";
 import { apiRequest, API_URL } from "../services/api";
 import { useCart } from "../context/CartContext";
-import Footer from "../components/Footer";
-import Loader from "../components/Loader";
 
 const css = `
 .products-page {
@@ -21,216 +13,162 @@ const css = `
   --red-2: #b3121f;
   --red-3: #7a0b14;
   --red-soft: #fdecee;
-  --red-line: #f3d3d6;
-  --ink: #3b1f23;
-  --muted: #7c5b5f;
+  --line: #f1dcde;
+  --ink: #2d171a;
+  --muted: #75575b;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Height of your sticky navbar. Change this if the sidebar overlaps it. */
+  --nav-offset: 140px;
   min-height: 100vh;
-  box-sizing: border-box;
-  background: radial-gradient(900px 420px at 100% -80px, rgba(225, 29, 46, 0.07), transparent 70%), #fffafa;
+  background: #fdf9f9;
   color: var(--ink);
   font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
 }
-.products-page *,
-.products-page *::before,
-.products-page *::after {
-  box-sizing: border-box;
-}
+.products-page *, .products-page *::before, .products-page *::after { box-sizing: border-box; }
+.products-page button, .products-page input, .products-page select { font-family: inherit; }
+.products-page button { cursor: pointer; }
+.products-page button:disabled { cursor: not-allowed; }
+.products-page a:focus-visible,
+.products-page button:focus-visible,
+.products-page select:focus-visible,
+.products-page input:focus-visible { outline: 2px solid var(--red-1); outline-offset: 2px; }
 
 .products-page .products-container {
-  display: block;
   width: 100%;
-  max-width: 1280px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 30px 24px 80px;
+  padding: clamp(14px, 2.5vw, 30px) clamp(12px, 2.5vw, 28px) 72px;
 }
 
-/* ---------- Banner ---------- */
+/* Banner */
 .products-page .products-heading {
-  position: relative;
-  overflow: hidden;
-  margin-bottom: 24px;
-  padding: 32px 36px;
-  border-radius: 26px;
-  color: #ffffff;
-  background: linear-gradient(135deg, var(--red-1) 0%, var(--red-2) 55%, var(--red-3) 100%);
-  box-shadow: 0 34px 60px -38px rgba(122, 11, 20, 0.85);
-  animation: pr-rise 0.7s var(--ease) both;
-}
-.products-page .products-heading::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
-  background-size: 46px 46px;
-  -webkit-mask-image: radial-gradient(ellipse at 90% 50%, #000 0%, transparent 70%);
-  mask-image: radial-gradient(ellipse at 90% 50%, #000 0%, transparent 70%);
-  pointer-events: none;
-}
-.products-page .products-heading > * {
-  position: relative;
-}
-.products-page .products-eyebrow {
-  display: inline-block;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
+  padding: clamp(20px, 3.5vw, 36px);
+  border-radius: clamp(18px, 2vw, 26px);
+  color: #fff;
+  background:
+    radial-gradient(520px 260px at 92% 10%, rgba(255,255,255,0.18), transparent 70%),
+    linear-gradient(135deg, var(--red-1), var(--red-2) 55%, var(--red-3));
 }
 .products-page .products-heading h1 {
-  margin: 14px 0 8px;
-  color: #ffffff;
-  font-size: clamp(28px, 3.6vw, 42px);
-  line-height: 1.08;
+  margin: 0 0 6px;
+  color: #fff;
+  font-size: clamp(26px, 3.6vw, 40px);
+  line-height: 1.1;
   font-weight: 800;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.03em;
 }
-.products-page .products-heading p {
-  margin: 0;
-  color: rgba(255, 255, 255, 0.88);
-  font-size: 16px;
-}
+.products-page .products-heading p { margin: 0; color: rgba(255,255,255,0.9); line-height: 1.5; }
 .products-page .products-search {
-  max-width: 580px;
+  max-width: 600px;
   height: 52px;
-  margin-top: 22px;
-  padding: 0 16px;
+  margin-top: 18px;
+  padding: 0 8px 0 16px;
   display: flex;
   align-items: center;
   gap: 10px;
   border-radius: 14px;
-  background: #ffffff;
+  background: #fff;
   color: var(--red-1);
-  box-shadow: 0 16px 28px -16px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 16px 28px -18px rgba(0,0,0,0.6);
 }
-.products-page .products-search:focus-within {
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.4);
-}
+.products-page .products-search:focus-within { box-shadow: 0 0 0 4px rgba(255,255,255,0.45); }
+.products-page .products-search svg { flex-shrink: 0; }
 .products-page .products-search input {
   flex: 1;
   min-width: 0;
+  height: 100%;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--ink);
-  font-family: inherit;
-  font-size: 15px;
+  font-size: 16px; /* 16px stops iOS zooming on focus */
 }
-.products-page .filter-toggle {
-  display: none;
-}
-.products-page .active-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 18px;
-}
-.products-page .active-filters button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 13px;
-  border: 1px solid #f7c9ce;
-  border-radius: 999px;
+.products-page .icon-button {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
   background: var(--red-soft);
   color: var(--red-2);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.products-page .active-filters button:hover {
-  background: var(--red-1);
-  border-color: var(--red-1);
-  color: #ffffff;
 }
 
-/* ---------- Layout ---------- */
+/* Category pills */
+.products-page .category-pills {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 16px 2px;
+  scrollbar-width: none;
+}
+.products-page .category-pills::-webkit-scrollbar { display: none; }
+.products-page .category-pills button {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.products-page .category-pills button.selected { background: var(--red-2); border-color: var(--red-2); color: #fff; }
+
+/* Layout */
 .products-page .products-layout {
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr);
+  grid-template-columns: 264px minmax(0, 1fr);
   align-items: start;
-  gap: 25px;
+  gap: 22px;
 }
+.products-page .products-results { min-width: 0; }
 
-/* ---------- Sidebar ---------- */
+/* Sidebar */
 .products-page .products-sidebar {
   position: sticky;
-  top: 140px;
-  max-height: calc(100vh - 160px);
-  overflow-y: auto;
-  padding: 22px;
-  background: #ffffff;
-  border: 1px solid var(--red-line);
-  border-radius: 22px;
-  box-shadow: 0 20px 40px -30px rgba(179, 18, 31, 0.55);
-  animation: pr-slide-left 0.8s var(--ease) 0.1s both;
+  top: var(--nav-offset);
+  max-height: calc(100vh - var(--nav-offset) - 20px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  overflow: hidden;
 }
 .products-page .filter-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 16px;
-  border-bottom: 1px solid #f7e1e3;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
 }
 .products-page .filter-heading h2 {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0;
-  color: var(--red-2);
   font-size: 16px;
   font-weight: 800;
 }
-.products-page .filter-heading button {
-  padding: 5px 11px;
-  border: 1px solid #f0b8bd;
-  border-radius: 999px;
-  background: #ffffff;
-  color: var(--red-2);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
-}
-.products-page .filter-heading button:hover {
-  color: #ffffff;
-  background: var(--red-1);
-  border-color: var(--red-1);
-}
-.products-page .filter-group {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 16px 0;
-  border-bottom: 1px solid #f7e1e3;
-}
-.products-page .filter-group label {
-  color: var(--red-3);
-  font-size: 13.5px;
-  font-weight: 700;
-}
+.products-page .filter-heading .close-filters { display: none; }
+.products-page .filter-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 18px 16px; }
+.products-page .filter-group { display: flex; flex-direction: column; gap: 7px; padding-top: 14px; }
+.products-page .filter-group label { font-size: 13px; font-weight: 700; }
 .products-page .filter-group select,
 .products-page .price-inputs input,
 .products-page .products-sort select {
   width: 100%;
   height: 44px;
   padding: 0 12px;
-  border: 1.5px solid var(--red-line);
-  border-radius: 10px;
-  outline: none;
-  background-color: #fff6f6;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background-color: #fff;
   color: var(--ink);
-  font-family: inherit;
   font-size: 14px;
-  transition: border-color 0.25s ease, background-color 0.25s ease, box-shadow 0.35s var(--ease);
 }
 .products-page .filter-group select,
 .products-page .products-sort select {
@@ -238,185 +176,88 @@ const css = `
   -webkit-appearance: none;
   padding-right: 32px;
   cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23e11d2e' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23e11d2e' stroke-width='3'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 11px center;
 }
-.products-page .filter-group select:hover,
-.products-page .price-inputs input:hover,
-.products-page .products-sort select:hover {
-  border-color: #eba5ab;
-}
-.products-page .filter-group select:focus,
-.products-page .price-inputs input:focus,
-.products-page .products-sort select:focus {
-  border-color: var(--red-1);
-  background-color: #ffffff;
-  box-shadow: 0 0 0 4px rgba(225, 29, 46, 0.12);
-}
-.products-page .price-inputs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.products-page .price-inputs input {
-  min-width: 0;
-}
-.products-page .clear-filter-button {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  width: 100%;
-  height: 43px;
-  margin-top: 17px;
+.products-page .price-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.products-page .price-inputs input { min-width: 0; }
+.products-page .filter-footer { display: flex; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.products-page .reset-button,
+.products-page .apply-button {
+  flex: 1;
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1.5px solid #f0b8bd;
   border-radius: 12px;
-  background: #ffffff;
-  color: var(--red-2);
-  font-family: inherit;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 700;
-  cursor: pointer;
-  transition: color 0.3s ease, border-color 0.3s ease;
 }
-.products-page .clear-filter-button::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.45s var(--ease);
-}
-.products-page .clear-filter-button:hover {
-  color: #ffffff;
-  border-color: transparent;
-}
-.products-page .clear-filter-button:hover::before {
-  transform: scaleX(1);
-}
-.products-page .clear-filter-button svg {
-  transition: transform 0.5s var(--ease);
-}
-.products-page .clear-filter-button:hover svg {
-  transform: rotate(180deg);
-}
+.products-page .reset-button { border: 1px solid #ecb9be; background: #fff; color: var(--red-2); }
+.products-page .apply-button { display: none; border: 0; background: var(--red-2); color: #fff; }
+.products-page .filter-backdrop { display: none; }
 
-/* ---------- Toolbar ---------- */
+/* Toolbar */
 .products-page .products-toolbar {
-  min-height: 76px;
-  margin-bottom: 18px;
-  padding: 14px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 15px;
-  background: #ffffff;
-  border: 1px solid var(--red-line);
-  border-radius: 18px;
-  box-shadow: 0 20px 40px -32px rgba(179, 18, 31, 0.55);
-  animation: pr-rise 0.8s var(--ease) 0.15s both;
+  gap: 14px;
+  margin-bottom: 14px;
 }
-.products-page .products-toolbar h2 {
-  margin: 0 0 5px;
-  color: var(--red-2);
-  font-size: 18px;
-  font-weight: 800;
-}
-.products-page .products-toolbar p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 14px;
-}
-.products-page .products-toolbar p strong {
-  color: var(--red-1);
-  font-weight: 800;
-}
-.products-page .products-sort {
-  display: flex;
+.products-page .products-toolbar h2 { margin: 0 0 3px; font-size: 20px; font-weight: 800; }
+.products-page .products-toolbar p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.products-page .toolbar-actions { display: flex; gap: 10px; }
+.products-page .products-sort select { min-width: 190px; }
+.products-page .filter-toggle { display: none; }
+.products-page .active-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.products-page .active-filters button {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #f5c5ca;
+  border-radius: 999px;
+  background: var(--red-soft);
+  color: var(--red-2);
+  font-size: 13px;
+  font-weight: 700;
 }
-.products-page .products-sort label {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.products-page .products-sort select {
-  width: auto;
-  min-width: 170px;
-}
+.products-page .active-filters .clear-all { border: 0; background: none; text-decoration: underline; }
 
-/* ---------- Product grid ---------- */
+/* Grid: columns adapt to the space available */
 .products-page .products-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
+  gap: 18px;
 }
 .products-page .catalog-product-card {
   position: relative;
   min-width: 0;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
-  border: 1px solid var(--red-line);
-  border-radius: 22px;
-  box-shadow: 0 14px 30px -24px rgba(179, 18, 31, 0.5);
-  /* "translate" keeps hover lift independent from the entrance animation */
-  translate: 0 0;
-  opacity: 0;
-  animation: pr-card-in 0.65s var(--ease) forwards;
-  animation-delay: calc(min(var(--i, 0), 8) * 60ms + 80ms);
-  transition: translate 0.45s var(--ease), box-shadow 0.45s var(--ease),
-    border-color 0.3s ease;
-}
-.products-page .catalog-product-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 2;
-  height: 3px;
-  background: linear-gradient(90deg, var(--red-2), var(--red-1), #ff6b76);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 0.55s var(--ease);
-}
-.products-page .catalog-product-card:hover {
-  translate: 0 -6px;
-  border-color: #f0b8bd;
-  box-shadow: 0 28px 44px -24px rgba(179, 18, 31, 0.65);
-}
-.products-page .catalog-product-card:hover::before {
-  transform: scaleX(1);
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease);
 }
 .products-page .catalog-product-image {
-  height: 210px;
-  padding: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  background: #fff6f6;
-  border-bottom: 1px solid #f7e1e3;
   text-decoration: none;
+  aspect-ratio: 4 / 3;
+  padding: 16px;
+  display: block;
+  background: #fff6f6;
 }
 .products-page .catalog-product-image img {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  transition: transform 0.7s var(--ease);
-}
-.products-page .catalog-product-card:hover .catalog-product-image img {
-  transform: scale(1.07);
+  mix-blend-mode: multiply;
+  transition: transform 0.6s var(--ease);
 }
 .products-page .products-image-placeholder {
   width: 100%;
@@ -425,350 +266,173 @@ const css = `
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  border-radius: 12px;
-  color: #d49aa0;
-  background: #fff6f6;
-  font-size: 11px;
-}
-.products-page .catalog-product-info {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 16px;
-}
-.products-page .catalog-product-category {
-  align-self: flex-start;
-  margin-bottom: 9px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  color: var(--red-2);
-  background: var(--red-soft);
-  font-size: 10px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-.products-page .catalog-product-name {
-  min-height: 40px;
-  display: block;
-  color: var(--red-3);
-  font-size: 16px;
-  font-weight: 750;
-  line-height: 1.4;
-  text-decoration: none;
-  transition: color 0.25s ease;
-}
-.products-page .catalog-product-name:hover {
-  color: var(--red-1);
-}
-.products-page .catalog-product-meta {
-  min-height: 15px;
-  margin: 6px 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-.products-page .catalog-product-pricing {
-  margin-top: 10px;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
-}
-.products-page .catalog-product-pricing strong {
-  color: var(--red-1);
-  font-size: 23px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-  transition: transform 0.4s var(--ease);
-  transform-origin: left center;
-}
-.products-page .catalog-product-card:hover .catalog-product-pricing strong {
-  transform: scale(1.06);
-}
-.products-page .catalog-product-pricing del {
-  color: #b79ca0;
+  gap: 8px;
+  color: #b9737b;
   font-size: 12px;
 }
-.products-page .catalog-stock {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin: 10px 0 0;
-  font-size: 13px;
-  font-weight: 700;
+.products-page .catalog-off {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--red-1);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
 }
-.products-page .catalog-stock::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
+.products-page .catalog-product-info { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 14px; }
+.products-page .catalog-product-category {
+  color: var(--red-2);
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
-.products-page .catalog-stock.in-stock {
-  color: var(--red-1);
-}
-.products-page .catalog-stock.in-stock::before {
-  animation: pr-dot 2s ease-in-out infinite;
-}
-.products-page .catalog-stock.out-stock {
-  color: #a8999b;
-}
-.products-page .catalog-warranty {
-  margin: 7px 0 0;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-.products-page .catalog-add-cart {
-  position: relative;
+.products-page .catalog-product-name {
+  min-height: 2.8em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
+  color: var(--ink);
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.products-page .catalog-product-name:hover { color: var(--red-1); }
+.products-page .catalog-product-meta,
+.products-page .catalog-warranty { margin: 0; color: var(--muted); font-size: 12.5px; }
+.products-page .catalog-product-pricing { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.products-page .catalog-product-pricing strong { font-size: 21px; font-weight: 800; }
+.products-page .catalog-product-pricing del { color: #8f777a; font-size: 12.5px; }
+.products-page .catalog-stock { margin: 0; font-size: 12.5px; font-weight: 700; color: #18794e; }
+.products-page .catalog-stock.low-stock { color: #a85a00; }
+.products-page .catalog-stock.out-stock { color: #8b7a7c; }
+.products-page .catalog-card-footer { margin-top: auto; padding-top: 8px; }
+.products-page .catalog-add-cart {
   width: 100%;
-  height: 43px;
-  margin-top: auto;
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 0;
+  border: 2px solid var(--red-2);
   border-radius: 12px;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  color: #ffffff;
-  font-family: inherit;
+  background: var(--red-2);
+  color: #fff;
   font-size: 14px;
-  font-weight: 750;
-  cursor: pointer;
-  box-shadow: 0 12px 22px -12px rgba(179, 18, 31, 0.9);
-  transition: transform 0.3s var(--ease), box-shadow 0.3s ease, background 0.3s ease;
+  font-weight: 700;
 }
-.products-page .catalog-product-info > .catalog-warranty + .catalog-add-cart,
-.products-page .catalog-product-info > .catalog-stock + .catalog-add-cart {
-  margin-top: 14px;
-}
-.products-page .catalog-add-cart::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.4) 50%, transparent 70%);
-  transform: translateX(-120%);
-  transition: transform 0.7s var(--ease);
-}
-.products-page .catalog-add-cart:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 16px 26px -12px rgba(179, 18, 31, 1);
-}
-.products-page .catalog-add-cart:hover:not(:disabled)::after {
-  transform: translateX(120%);
-}
-.products-page .catalog-add-cart:active:not(:disabled) {
-  transform: scale(0.97);
-}
-.products-page .catalog-add-cart.is-added {
-  color: var(--red-2);
-  background: #ffffff;
-  box-shadow: inset 0 0 0 2px var(--red-1);
-}
-.products-page .catalog-add-cart.is-added svg {
-  animation: pr-pop 0.5s var(--ease);
-}
-.products-page .catalog-add-cart:disabled {
-  color: #ffffff;
-  background: #d9c9cb;
-  box-shadow: none;
-  cursor: not-allowed;
+.products-page .catalog-add-cart svg { flex-shrink: 0; }
+.products-page .catalog-add-cart.is-added { background: #fff; color: var(--red-2); }
+.products-page .catalog-add-cart:disabled { border-color: #e6dcdd; background: #efe8e9; color: #7d6c6e; }
+
+@media (hover: hover) {
+  .products-page .catalog-product-card:hover { transform: translateY(-4px); box-shadow: 0 22px 34px -24px rgba(122,11,20,0.55); }
+  .products-page .catalog-product-card:hover img { transform: scale(1.05); }
+  .products-page .catalog-add-cart:hover:not(:disabled):not(.is-added) { background: var(--red-3); border-color: var(--red-3); }
 }
 
-.products-page .catalog-off {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 1;
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: var(--red-1);
-  color: #ffffff;
-  font-size: 12.5px;
-  font-weight: 800;
-  pointer-events: none;
-}
-
-/* ---------- States ---------- */
+/* Loading, empty and error states */
 .products-page .products-state {
   min-height: 300px;
-  padding: 35px;
+  padding: 32px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 12px;
-  border: 1px dashed #eba5ab;
-  border-radius: 20px;
-  background: #fff9f9;
+  border: 1px dashed #e5a9af;
+  border-radius: 18px;
+  background: #fff;
   color: var(--red-1);
   text-align: center;
-  animation: pr-rise 0.6s var(--ease) both;
 }
-.products-page .products-state h3 {
-  margin: 0;
-  color: var(--red-2);
-  font-size: 18px;
-  font-weight: 800;
-}
-.products-page .products-state p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13.5px;
-}
+.products-page .products-state h3 { margin: 0; color: var(--ink); font-size: 18px; }
+.products-page .products-state p { margin: 0; color: var(--muted); }
 .products-page .products-state button {
-  padding: 11px 20px;
+  min-height: 44px;
+  padding: 0 22px;
   border: 0;
   border-radius: 12px;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  color: #ffffff;
-  font-family: inherit;
+  background: var(--red-2);
+  color: #fff;
   font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 12px 22px -12px rgba(179, 18, 31, 0.9);
-  transition: transform 0.3s var(--ease);
 }
-.products-page .products-state button:hover {
-  transform: translateY(-2px);
-}
-/* ---------- Keyframes ---------- */
-@keyframes pr-rise {
-  from { opacity: 0; transform: translateY(18px); }
-  to   { opacity: 1; transform: none; }
-}
-@keyframes pr-slide-left {
-  from { opacity: 0; transform: translateX(-24px); }
-  to   { opacity: 1; transform: none; }
-}
-@keyframes pr-card-in {
-  from { opacity: 0; transform: translateY(24px) scale(0.98); }
-  to   { opacity: 1; transform: none; }
-}
-@keyframes pr-dot {
-  0%   { box-shadow: 0 0 0 0 rgba(225, 29, 46, 0.5); }
-  70%  { box-shadow: 0 0 0 7px rgba(225, 29, 46, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(225, 29, 46, 0); }
-}
-@keyframes pr-pop {
-  0%   { transform: scale(0.4); }
-  60%  { transform: scale(1.3); }
-  100% { transform: scale(1); }
-}
-/* ---------- Focus ---------- */
-.products-page a:focus-visible,
-.products-page button:focus-visible {
-  outline: 2px solid var(--red-1);
-  outline-offset: 3px;
-}
+.products-page .skeleton-card { aspect-ratio: 3 / 5; max-height: 410px; width: 100%; border-radius: 18px;
+  background: linear-gradient(100deg, #f7ecec 30%, #fff8f8 50%, #f7ecec 70%) 0 0 / 200% 100%;
+  animation: pr-shimmer 1.3s linear infinite; }
+@keyframes pr-shimmer { to { background-position: -200% 0; } }
 
-/* ---------- Responsive ---------- */
-@media (max-width: 1100px) {
-  .products-page .products-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+/* Tablet and phone: filters become a bottom sheet */
+@media (max-width: 900px) {
+  .products-page .products-layout { grid-template-columns: minmax(0, 1fr); }
+  .products-page .filter-backdrop.open { display: block; position: fixed; inset: 0; z-index: 1000; background: rgba(35,8,11,0.5); }
+  .products-page .products-sidebar {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1001;
+    max-width: 640px;
+    max-height: 85vh;
+    max-height: 85dvh;
+    margin: 0 auto;
+    border-radius: 22px 22px 0 0;
+    visibility: hidden;
+    transform: translateY(100%);
+    transition: transform 0.35s var(--ease), visibility 0s 0.35s;
   }
-}
-
-@media (max-width: 860px) {
-  .products-page .products-layout {
-    grid-template-columns: 1fr;
-  }
+  .products-page .products-sidebar.open { visibility: visible; transform: none; transition: transform 0.35s var(--ease); }
+  .products-page .filter-heading .close-filters,
+  .products-page .apply-button { display: flex; }
+  .products-page .filter-heading .close-filters { display: grid; }
+  .products-page .filter-group select,
+  .products-page .price-inputs input { font-size: 16px; }
+  .products-page .filter-footer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .products-page .filter-toggle {
-    width: 100%;
-    height: 48px;
-    margin-bottom: 16px;
+    min-height: 44px;
+    padding: 0 16px;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    border: 1.5px solid #f0b8bd;
-    border-radius: 13px;
-    background: #ffffff;
+    border: 1px solid #ecb9be;
+    border-radius: 11px;
+    background: #fff;
     color: var(--red-2);
-    font-family: inherit;
-    font-size: 14.5px;
+    font-size: 14px;
     font-weight: 700;
-    cursor: pointer;
-  }
-  .products-page .products-sidebar {
-    display: none;
-    position: static;
-    max-height: none;
-  }
-  .products-page .products-sidebar.open {
-    display: block;
   }
 }
 
-@media (max-width: 760px) {
-  .products-page .products-container {
-    padding: 18px 14px 64px;
-  }
-  .products-page .products-heading {
-    padding: 24px 20px;
-    border-radius: 20px;
-  }
-  .products-page .products-sidebar {
-    padding: 15px;
-  }
-  .products-page .products-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .products-page .products-sort {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .products-page .products-sort select {
-    flex: 1;
-    max-width: 220px;
-  }
-  .products-page .products-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 11px;
-  }
-  .products-page .catalog-product-image {
-    height: 155px;
-    padding: 12px;
-  }
-  .products-page .catalog-product-info {
-    padding: 12px;
-  }
-  .products-page .catalog-product-name {
-    font-size: 13.5px;
-  }
-  .products-page .catalog-product-pricing strong {
-    font-size: 18px;
-  }
+@media (max-width: 600px) {
+  .products-page .products-toolbar { flex-direction: column; align-items: stretch; }
+  .products-page .toolbar-actions > * { flex: 1; min-width: 0; }
+  .products-page .products-sort select { min-width: 0; }
+  .products-page .products-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .products-page .catalog-product-image { aspect-ratio: 1; padding: 10px; }
+  .products-page .catalog-product-info { padding: 10px; gap: 5px; }
+  .products-page .catalog-product-name { font-size: 13.5px; }
+  .products-page .catalog-product-pricing strong { font-size: 17px; }
+  .products-page .catalog-add-cart { font-size: 13px; gap: 6px; }
 }
 
-@media (max-width: 380px) {
-  .products-page .products-grid {
-    grid-template-columns: 1fr;
-  }
-  .products-page .catalog-product-image {
-    height: 190px;
-  }
+@media (max-width: 359px) {
+  .products-page .products-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .products-page *,
-  .products-page *::before,
-  .products-page *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-  .products-page .catalog-product-card {
-    opacity: 1;
-  }
+  .products-page *, .products-page *::before, .products-page *::after { animation: none !important; transition: none !important; }
 }
 `;
 
 const money = (value) =>
-  `₹${Number(value || 0).toLocaleString("en-IN", {
-    maximumFractionDigits: 2,
-  })}`;
+  `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 function getProductText(product) {
   return [
@@ -789,6 +453,44 @@ function normalizeFilterText(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+// Each option lists the spellings it should match.
+const SPEC_FILTERS = {
+  technology: {
+    label: "Technology",
+    all: "All technologies",
+    options: { laser: ["Laser", "laser"], inkjet: ["Inkjet", "inkjet"], barcode: ["Barcode", "barcode"] },
+  },
+  printerType: {
+    label: "Printer type",
+    all: "All types",
+    options: { colour: ["Colour", "colour", "color"], mono: ["Monochrome", "mono"] },
+  },
+  format: {
+    label: "Paper format",
+    all: "All formats",
+    options: { a3: ["A3", "a3"], a4: ["A4", "a4"] },
+  },
+  functionType: {
+    label: "Function",
+    all: "All functions",
+    options: {
+      single: ["Single function", "singlefunction"],
+      multi: ["Multifunction", "multifunction"],
+    },
+  },
+};
+
+const EMPTY_FILTERS = {
+  brand: "",
+  technology: "",
+  printerType: "",
+  format: "",
+  functionType: "",
+  availability: "",
+  minPrice: "",
+  maxPrice: "",
+};
+
 function getUniqueValues(products, field) {
   return [
     ...new Set(
@@ -806,7 +508,7 @@ function ProductImage({ product }) {
   if (!product.image_type || failed) {
     return (
       <div className="products-image-placeholder">
-        <Package size={42} />
+        <Package size={40} />
         <span>Image unavailable</span>
       </div>
     );
@@ -816,36 +518,80 @@ function ProductImage({ product }) {
     <img
       src={`${API_URL}/products/${product.id}/image`}
       alt={product.name}
+      loading="lazy"
       onError={() => setFailed(true)}
     />
+  );
+}
+
+function ProductCard({ product, added, onAdd }) {
+  const stock = Number(product.stock_quantity || 0);
+  const price = Number(product.price || 0);
+  const mrp = Number(product.mrp || 0);
+  const discounted = mrp > price;
+  const stockClass = stock <= 0 ? "out-stock" : stock <= 5 ? "low-stock" : "";
+
+  return (
+    <article className="catalog-product-card">
+      <Link to={`/products/${product.id}`} className="catalog-product-image">
+        <ProductImage product={product} />
+        {discounted && (
+          <span className="catalog-off">{Math.round((1 - price / mrp) * 100)}% off</span>
+        )}
+      </Link>
+
+      <div className="catalog-product-info">
+        <span className="catalog-product-category">{product.category || "Printer Product"}</span>
+        <Link to={`/products/${product.id}`} className="catalog-product-name">
+          {product.name}
+        </Link>
+        {(product.brand || product.model) && (
+          <p className="catalog-product-meta">
+            {[product.brand, product.model].filter(Boolean).join(" · ")}
+          </p>
+        )}
+        <div className="catalog-product-pricing">
+          <strong>{money(price)}</strong>
+          {discounted && <del>{money(mrp)}</del>}
+        </div>
+        <p className={`catalog-stock ${stockClass}`}>
+          {stock <= 0 ? "Out of stock" : stock <= 5 ? `Only ${stock} left` : `${stock} in stock`}
+        </p>
+        {product.warranty && <p className="catalog-warranty">Warranty: {product.warranty}</p>}
+
+        <div className="catalog-card-footer">
+          <button
+            type="button"
+            className={`catalog-add-cart ${added ? "is-added" : ""}`}
+            disabled={stock <= 0}
+            onClick={() => onAdd(product)}
+          >
+            {added ? <Check size={16} /> : <ShoppingCart size={16} />}
+            {stock <= 0 ? "Out of stock" : added ? "Added" : "Add to cart"}
+          </button>
+        </div>
+      </div>
+    </article>
   );
 }
 
 export default function Products() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { addToCart } = useCart();
+  const urlSearch = searchParams.get("search") || "";
+  const urlCategory = searchParams.get("category") || "";
 
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState(
-    searchParams.get("search") || ""
-  );
-
-  const [category, setCategory] = useState(
-    searchParams.get("category") || ""
-  );
-  const [brand, setBrand] = useState("");
-  const [technology, setTechnology] = useState("");
-  const [printerType, setPrinterType] = useState("");
-  const [format, setFormat] = useState("");
-  const [functionType, setFunctionType] = useState("");
-  const [availability, setAvailability] = useState("");
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
+  const [search, setSearch] = useState(urlSearch);
+  const [category, setCategory] = useState(urlCategory);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [sort, setSort] = useState("newest");
   const [addedProductId, setAddedProductId] = useState(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const addedTimer = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -854,173 +600,112 @@ export default function Products() {
       try {
         setLoading(true);
         setError("");
-
         const data = await apiRequest("/products");
-
-        if (active) {
-          setProducts(data.products || []);
-        }
+        if (active) setProducts(data.products || []);
       } catch (err) {
-        if (active) {
-          setError(err.message || "Unable to load products.");
-        }
+        if (active) setError(err.message || "Unable to load products.");
       } finally {
         if (active) setLoading(false);
       }
     }
 
     loadProducts();
-
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadKey]);
 
   // Keep filters in sync with navbar category/search links.
+  useEffect(() => setSearch(urlSearch), [urlSearch]);
+  useEffect(() => setCategory(urlCategory), [urlCategory]);
+
+  useEffect(() => () => clearTimeout(addedTimer.current), []);
+
+  // While the mobile filter sheet is open: lock scroll, close on Escape or resize.
   useEffect(() => {
-    setSearch(searchParams.get("search") || "");
-    setCategory(searchParams.get("category") || "");
-  }, [searchParams]);
+    if (!filtersOpen) return undefined;
 
-  const categories = useMemo(
-    () => getUniqueValues(products, "category"),
-    [products]
-  );
+    const desktop = window.matchMedia("(min-width: 901px)");
+    const close = () => setFiltersOpen(false);
+    const onKey = (event) => event.key === "Escape" && close();
+    const onResize = (event) => event.matches && close();
+    const previousOverflow = document.body.style.overflow;
 
-  const brands = useMemo(
-    () => getUniqueValues(products, "brand"),
-    [products]
-  );
+    if (desktop.matches) return undefined;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    desktop.addEventListener("change", onResize);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change", onResize);
+    };
+  }, [filtersOpen]);
+
+  const categories = useMemo(() => getUniqueValues(products, "category"), [products]);
+  const brands = useMemo(() => getUniqueValues(products, "brand"), [products]);
 
   const filteredProducts = useMemo(() => {
-    let result = [...products];
+    const query = search.trim().toLowerCase();
+    const { brand, availability, minPrice, maxPrice } = filters;
+    const same = (a, b) => String(a || "").toLowerCase() === b.toLowerCase();
 
-    if (search.trim()) {
-      const query = search.trim().toLowerCase();
-      result = result.filter((product) =>
-        getProductText(product).includes(query)
+    const result = products.filter((product) => {
+      const text = getProductText(product);
+      const normalized = normalizeFilterText(text);
+      const price = Number(product.price || 0);
+      const inStock = Number(product.stock_quantity || 0) > 0;
+
+      return (
+        (!query || text.includes(query)) &&
+        (!category || same(product.category, category)) &&
+        (!brand || same(product.brand, brand)) &&
+        Object.entries(SPEC_FILTERS).every(([key, { options }]) => {
+          if (!filters[key]) return true;
+          const [, ...spellings] = options[filters[key]];
+          return spellings.some((word) => normalized.includes(word));
+        }) &&
+        (availability !== "in-stock" || inStock) &&
+        (availability !== "out-of-stock" || !inStock) &&
+        (minPrice === "" || price >= Number(minPrice)) &&
+        (maxPrice === "" || price <= Number(maxPrice))
       );
-    }
+    });
 
-    if (category) {
-      result = result.filter(
-        (product) =>
-          String(product.category || "").toLowerCase() ===
-          category.toLowerCase()
-      );
-    }
+    const sorters = {
+      "price-low": (a, b) => Number(a.price) - Number(b.price),
+      "price-high": (a, b) => Number(b.price) - Number(a.price),
+      name: (a, b) => String(a.name || "").localeCompare(String(b.name || "")),
+      newest: (a, b) => Number(b.id) - Number(a.id),
+    };
 
-    if (brand) {
-      result = result.filter(
-        (product) =>
-          String(product.brand || "").toLowerCase() ===
-          brand.toLowerCase()
-      );
-    }
+    return result.sort(sorters[sort]);
+  }, [products, search, category, filters, sort]);
 
-    if (technology) {
-      result = result.filter((product) =>
-        normalizeFilterText(getProductText(product)).includes(normalizeFilterText(technology))
-      );
-    }
+  const setFilter = (key, value) => setFilters((current) => ({ ...current, [key]: value }));
 
-    if (printerType) {
-      result = result.filter((product) =>
-        normalizeFilterText(getProductText(product)).includes(normalizeFilterText(printerType))
-      );
-    }
-
-    if (format) {
-      result = result.filter((product) =>
-        normalizeFilterText(getProductText(product)).includes(normalizeFilterText(format))
-      );
-    }
-
-    if (functionType) {
-      result = result.filter((product) =>
-        normalizeFilterText(getProductText(product)).includes(normalizeFilterText(functionType))
-      );
-    }
-
-    if (availability === "in-stock") {
-      result = result.filter(
-        (product) => Number(product.stock_quantity || 0) > 0
-      );
-    }
-
-    if (availability === "out-of-stock") {
-      result = result.filter(
-        (product) => Number(product.stock_quantity || 0) <= 0
-      );
-    }
-
-    if (minPrice !== "") {
-      result = result.filter(
-        (product) => Number(product.price || 0) >= Number(minPrice)
-      );
-    }
-
-    if (maxPrice !== "") {
-      result = result.filter(
-        (product) => Number(product.price || 0) <= Number(maxPrice)
-      );
-    }
-
-    switch (sort) {
-      case "price-low":
-        result.sort((a, b) => Number(a.price) - Number(b.price));
-        break;
-      case "price-high":
-        result.sort((a, b) => Number(b.price) - Number(a.price));
-        break;
-      case "name":
-        result.sort((a, b) =>
-          String(a.name || "").localeCompare(String(b.name || ""))
-        );
-        break;
-      case "newest":
-      default:
-        result.sort((a, b) => Number(b.id) - Number(a.id));
-        break;
-    }
-
-    return result;
-  }, [
-    products,
-    search,
-    category,
-    brand,
-    technology,
-    printerType,
-    format,
-    functionType,
-    availability,
-    minPrice,
-    maxPrice,
-    sort,
-  ]);
+  function setParam(key, value) {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next, { replace: true });
+  }
 
   function updateCategory(value) {
     setCategory(value);
-    const next = new URLSearchParams(searchParams);
+    setParam("category", value);
+  }
 
-    if (value) next.set("category", value);
-    else next.delete("category");
-
-    setSearchParams(next);
+  function clearSearch() {
+    setSearch("");
+    setParam("search", "");
   }
 
   function clearFilters() {
     setSearch("");
     setCategory("");
-    setBrand("");
-    setTechnology("");
-    setPrinterType("");
-    setFormat("");
-    setFunctionType("");
-    setAvailability("");
-    setMinPrice("");
-    setMaxPrice("");
+    setFilters(EMPTY_FILTERS);
     setSort("newest");
     setSearchParams({});
   }
@@ -1028,25 +713,40 @@ export default function Products() {
   function handleAddToCart(product) {
     addToCart(product);
     setAddedProductId(product.id);
-
-    setTimeout(() => {
-      setAddedProductId(null);
-    }, 1800);
+    clearTimeout(addedTimer.current);
+    addedTimer.current = setTimeout(() => setAddedProductId(null), 1800);
   }
 
   // Chips for the filters currently applied; clicking one removes it.
-  const activeFilters = [
-    [search, `Search: ${search}`, () => setSearch("")],
-    [category, category, () => updateCategory("")],
-    [brand, brand, () => setBrand("")],
-    [technology, `Technology: ${technology}`, () => setTechnology("")],
-    [printerType, `Type: ${printerType}`, () => setPrinterType("")],
-    [format, `Format: ${format.toUpperCase()}`, () => setFormat("")],
-    [functionType, `Function: ${functionType}`, () => setFunctionType("")],
-    [availability, availability === "in-stock" ? "In stock" : "Out of stock", () => setAvailability("")],
-    [minPrice, `Min ${money(minPrice)}`, () => setMinPrice("")],
-    [maxPrice, `Max ${money(maxPrice)}`, () => setMaxPrice("")],
-  ].filter(([value]) => value !== "");
+  const chips = [];
+  if (search) chips.push(["search", `Search: ${search}`, clearSearch]);
+  if (category) chips.push(["category", category, () => updateCategory("")]);
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value === "") return;
+    let text = value;
+    if (SPEC_FILTERS[key]) text = SPEC_FILTERS[key].options[value][0];
+    if (key === "availability") text = value === "in-stock" ? "In stock" : "Out of stock";
+    if (key === "minPrice") text = `Min ${money(value)}`;
+    if (key === "maxPrice") text = `Max ${money(value)}`;
+    chips.push([key, text, () => setFilter(key, "")]);
+  });
+
+  // Search has its own box, so it is not counted on the Filters button.
+  const filterCount = chips.filter(([key]) => key !== "search").length;
+
+  const renderSelect = (id, label, value, onChange, allLabel, options) => (
+    <div className="filter-group">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">{allLabel}</option>
+        {options.map(([optionValue, text]) => (
+          <option key={optionValue} value={optionValue}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
 
   return (
     <div className="products-page">
@@ -1055,228 +755,170 @@ export default function Products() {
 
       <main className="products-container">
         <header className="products-heading">
-          <span className="products-eyebrow">PRINTSTORE CATALOGUE</span>
           <h1>Explore Products</h1>
           <p>Find printers, toners, cartridges and printing accessories.</p>
 
-          <form
-            className="products-search"
-            onSubmit={(event) => event.preventDefault()}
-          >
+          <form className="products-search" role="search" onSubmit={(event) => event.preventDefault()}>
             <Search size={19} />
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by product, brand or model..."
+              placeholder="Search product, brand or model"
               aria-label="Search products"
+              enterKeyHint="search"
             />
+            {search && (
+              <button type="button" className="icon-button" onClick={clearSearch} aria-label="Clear search">
+                <X size={17} />
+              </button>
+            )}
           </form>
         </header>
 
-        <button
-          type="button"
-          className="filter-toggle"
-          aria-expanded={filtersOpen}
-          onClick={() => setFiltersOpen((open) => !open)}
-        >
-          {filtersOpen ? <X size={17} /> : <SlidersHorizontal size={17} />}
-          {filtersOpen ? "Hide filters" : "Show filters"}
-          {activeFilters.length > 0 && ` (${activeFilters.length})`}
-        </button>
+        <nav className="category-pills" aria-label="Categories">
+          {["", ...categories].map((item) => {
+            const selected = item.toLowerCase() === category.toLowerCase();
+            return (
+              <button
+                key={item || "all"}
+                type="button"
+                className={selected ? "selected" : ""}
+                aria-pressed={selected}
+                onClick={() => updateCategory(item)}
+              >
+                {item || "All products"}
+              </button>
+            );
+          })}
+        </nav>
 
         <div className="products-layout">
-          {/* FILTER SIDEBAR */}
-          <aside className={`products-sidebar ${filtersOpen ? "open" : ""}`}>
+          <div
+            className={`filter-backdrop ${filtersOpen ? "open" : ""}`}
+            onClick={() => setFiltersOpen(false)}
+          />
+
+          <aside id="product-filters" className={`products-sidebar ${filtersOpen ? "open" : ""}`} aria-label="Filters">
             <div className="filter-heading">
               <h2>
                 <SlidersHorizontal size={18} />
                 Filters
               </h2>
-
-              <button type="button" onClick={clearFilters}>
-                Clear all
+              <button
+                type="button"
+                className="icon-button close-filters"
+                onClick={() => setFiltersOpen(false)}
+                aria-label="Close filters"
+              >
+                <X size={18} />
               </button>
             </div>
 
-            <div className="filter-group">
-              <label htmlFor="filter-category">Category</label>
-              <select
-                id="filter-category"
-                value={category}
-                onChange={(event) => updateCategory(event.target.value)}
-              >
-                <option value="">All categories</option>
-                {categories.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="filter-body">
+              {renderSelect("filter-brand", "Brand", filters.brand, (v) => setFilter("brand", v),
+                "All brands", brands.map((item) => [item, item]))}
 
-            <div className="filter-group">
-              <label htmlFor="filter-brand">Brand</label>
-              <select
-                id="filter-brand"
-                value={brand}
-                onChange={(event) => setBrand(event.target.value)}
-              >
-                <option value="">All brands</option>
-                {brands.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
+              {Object.entries(SPEC_FILTERS).map(([key, { label, all, options }]) => (
+                <div key={key}>
+                  {renderSelect(`filter-${key}`, label, filters[key], (v) => setFilter(key, v),
+                    all, Object.entries(options).map(([value, [text]]) => [value, text]))}
+                </div>
+              ))}
 
-            <div className="filter-group">
-              <label htmlFor="filter-technology">Technology</label>
-              <select
-                id="filter-technology"
-                value={technology}
-                onChange={(event) => setTechnology(event.target.value)}
-              >
-                <option value="">All technologies</option>
-                <option value="laser">Laser</option>
-                <option value="inkjet">Inkjet</option>
-                <option value="barcode">Barcode</option>
-              </select>
-            </div>
+              {renderSelect("filter-stock", "Availability", filters.availability,
+                (v) => setFilter("availability", v), "All products",
+                [["in-stock", "In stock"], ["out-of-stock", "Out of stock"]])}
 
-            <div className="filter-group">
-              <label htmlFor="filter-type">Printer type</label>
-              <select
-                id="filter-type"
-                value={printerType}
-                onChange={(event) => setPrinterType(event.target.value)}
-              >
-                <option value="">All types</option>
-                <option value="colour">Colour</option>
-                <option value="color">Color</option>
-                <option value="mono">Mono</option>
-                <option value="monochrome">Monochrome</option>
-              </select>
-            </div>
-
-            <div className="filter-group">
-              <label htmlFor="filter-format">Paper format</label>
-              <select
-                id="filter-format"
-                value={format}
-                onChange={(event) => setFormat(event.target.value)}
-              >
-                <option value="">All formats</option>
-                <option value="a3">A3</option>
-                <option value="a4">A4</option>
-                <option value="a3 a4">A3 / A4</option>
-              </select>
-            </div>
-
-            <div className="filter-group">
-              <label htmlFor="filter-function">Function</label>
-              <select
-                id="filter-function"
-                value={functionType}
-                onChange={(event) => setFunctionType(event.target.value)}
-              >
-                <option value="">All functions</option>
-                <option value="single function">Single Function</option>
-                <option value="multifunction">Multifunction</option>
-                <option value="multi function">Multi Function</option>
-              </select>
-            </div>
-
-            <div className="filter-group">
-              <label htmlFor="filter-stock">Availability</label>
-              <select
-                id="filter-stock"
-                value={availability}
-                onChange={(event) => setAvailability(event.target.value)}
-              >
-                <option value="">All products</option>
-                <option value="in-stock">In stock</option>
-                <option value="out-of-stock">Out of stock</option>
-              </select>
-            </div>
-
-            <div className="filter-group">
-              <label>Price range</label>
-
-              <div className="price-inputs">
-                <input
-                  type="number"
-                  min="0"
-                  placeholder="Min ₹"
-                  value={minPrice}
-                  onChange={(event) => setMinPrice(event.target.value)}
-                />
-
-                <input
-                  type="number"
-                  min="0"
-                  placeholder="Max ₹"
-                  value={maxPrice}
-                  onChange={(event) => setMaxPrice(event.target.value)}
-                />
+              <div className="filter-group">
+                <label htmlFor="filter-min">Price range</label>
+                <div className="price-inputs">
+                  <input
+                    id="filter-min"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    placeholder="Min ₹"
+                    value={filters.minPrice}
+                    onChange={(event) => setFilter("minPrice", event.target.value)}
+                  />
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    placeholder="Max ₹"
+                    aria-label="Maximum price"
+                    value={filters.maxPrice}
+                    onChange={(event) => setFilter("maxPrice", event.target.value)}
+                  />
+                </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              className="clear-filter-button"
-              onClick={clearFilters}
-            >
-              <RefreshCw size={15} />
-              Reset Filters
-            </button>
+            <div className="filter-footer">
+              <button type="button" className="reset-button" onClick={clearFilters}>
+                <RefreshCw size={15} />
+                Reset
+              </button>
+              <button type="button" className="apply-button" onClick={() => setFiltersOpen(false)}>
+                Show {filteredProducts.length} results
+              </button>
+            </div>
           </aside>
 
-          {/* PRODUCT RESULTS */}
           <section className="products-results">
             <div className="products-toolbar">
               <div>
-                <h2>All Products</h2>
-                <p>
-                  Showing <strong>{filteredProducts.length}</strong> of{" "}
-                  <strong>{products.length}</strong> products
+                <h2>{category || "All products"}</h2>
+                <p aria-live="polite">
+                  {loading ? "Loading…" : `Showing ${filteredProducts.length} of ${products.length} products`}
                 </p>
               </div>
 
-              <div className="products-sort">
-                <label htmlFor="products-sort">Sort by</label>
-                <select
-                  id="products-sort"
-                  value={sort}
-                  onChange={(event) => setSort(event.target.value)}
+              <div className="toolbar-actions">
+                <button
+                  type="button"
+                  className="filter-toggle"
+                  aria-expanded={filtersOpen}
+                  aria-controls="product-filters"
+                  onClick={() => setFiltersOpen(true)}
                 >
-                  <option value="newest">Newest first</option>
-                  <option value="price-low">Price: Low to High</option>
-                  <option value="price-high">Price: High to Low</option>
-                  <option value="name">Name: A to Z</option>
-                </select>
+                  <SlidersHorizontal size={17} />
+                  Filters{filterCount > 0 && ` (${filterCount})`}
+                </button>
+                <div className="products-sort">
+                  <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort products">
+                    <option value="newest">Newest first</option>
+                    <option value="price-low">Price: Low to High</option>
+                    <option value="price-high">Price: High to Low</option>
+                    <option value="name">Name: A to Z</option>
+                  </select>
+                </div>
               </div>
             </div>
 
-            {activeFilters.length > 0 && (
+            {chips.length > 0 && (
               <div className="active-filters">
-                {activeFilters.map(([, text, remove]) => (
-                  <button key={text} type="button" onClick={remove} aria-label={`Remove filter ${text}`}>
+                {chips.map(([key, text, remove]) => (
+                  <button key={key} type="button" onClick={remove} aria-label={`Remove filter ${text}`}>
                     {text} <X size={14} />
                   </button>
                 ))}
+                <button type="button" className="clear-all" onClick={clearFilters}>
+                  Clear all
+                </button>
               </div>
             )}
 
             {loading ? (
-              <Loader text="Loading products..." />
+              <div className="products-grid" aria-hidden="true">
+                {Array.from({ length: 6 }, (_, index) => (
+                  <div key={index} className="skeleton-card" />
+                ))}
+              </div>
             ) : error ? (
-              <div className="products-state products-error">
+              <div className="products-state" role="alert">
                 <p>{error}</p>
-                <button
-                  type="button"
-                  onClick={() => window.location.reload()}
-                >
+                <button type="button" onClick={() => setReloadKey((key) => key + 1)}>
                   Try again
                 </button>
               </div>
@@ -1291,92 +933,14 @@ export default function Products() {
               </div>
             ) : (
               <div className="products-grid">
-                {filteredProducts.map((product, index) => {
-                  const inStock =
-                    Number(product.stock_quantity || 0) > 0;
-
-                  return (
-                    <article
-                      className="catalog-product-card"
-                      key={product.id}
-                      style={{ "--i": index }}
-                    >
-                      <Link
-                        to={`/products/${product.id}`}
-                        className="catalog-product-image"
-                      >
-                        <ProductImage product={product} />
-                        {Number(product.mrp) > Number(product.price) && (
-                          <span className="catalog-off">
-                            {Math.round((1 - Number(product.price) / Number(product.mrp)) * 100)}% off
-                          </span>
-                        )}
-                      </Link>
-
-                      <div className="catalog-product-info">
-                        <span className="catalog-product-category">
-                          {product.category || "Printer Product"}
-                        </span>
-
-                        <Link
-                          to={`/products/${product.id}`}
-                          className="catalog-product-name"
-                        >
-                          {product.name}
-                        </Link>
-
-                        {(product.brand || product.model) && (
-                          <p className="catalog-product-meta">
-                            {[product.brand, product.model]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-                        )}
-
-                        <div className="catalog-product-pricing">
-                          <strong>{money(product.price)}</strong>
-
-                          {product.mrp &&
-                            Number(product.mrp) > Number(product.price) && (
-                              <del>{money(product.mrp)}</del>
-                            )}
-                        </div>
-
-                        <p
-                          className={`catalog-stock ${
-                            inStock ? "in-stock" : "out-stock"
-                          }`}
-                        >
-                          {inStock
-                            ? `${product.stock_quantity} in stock`
-                            : "Out of stock"}
-                        </p>
-
-                        {product.warranty && (
-                          <p className="catalog-warranty">
-                            Warranty: {product.warranty}
-                          </p>
-                        )}
-
-                        <button
-                          type="button"
-                          className={`catalog-add-cart ${
-                            addedProductId === product.id ? "is-added" : ""
-                          }`}
-                          disabled={!inStock}
-                          onClick={() => handleAddToCart(product)}
-                        >
-                          <ShoppingCart size={17} />
-                          {!inStock
-                            ? "Out of Stock"
-                            : addedProductId === product.id
-                              ? "Added to Cart"
-                              : "Add to Cart"}
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
+                {filteredProducts.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    added={addedProductId === product.id}
+                    onAdd={handleAddToCart}
+                  />
+                ))}
               </div>
             )}
           </section>
