@@ -5,6 +5,24 @@ const db = require("../db");
 
 const router = express.Router();
 const { sendEmail } = require("../services/emailService");
+// Best-effort notification fan-out after a successful business commit.
+async function notifyAdmins({ eventType, title, message, referenceType, referenceId, dedupeKey }) {
+  try {
+    const [admins] = await db.query("SELECT id FROM admins");
+    for (const admin of admins) {
+      await db.query(
+        `INSERT IGNORE INTO admin_notifications
+          (admin_id, event_type, title, message, reference_type, reference_id, dedupe_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [admin.id, eventType, title, message, referenceType, referenceId, dedupeKey]
+      );
+    }
+  } catch (error) {
+    // Notification failures must never roll back an already completed customer action.
+    console.error("Create admin notification failed:", error.message);
+  }
+}
+
 const { sendDeliveryAssignmentEmail } = require("../services/deliveryAssignmentEmail");
 function validId(value) {
   const id = String(value ?? "");
@@ -409,6 +427,15 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
 
     await connection.commit();
 
+    await notifyAdmins({
+      eventType: status === "delivered" ? "order_delivered" : "delivery_status_updated",
+      title: status === "delivered" ? "Order delivered by delivery staff" : "Delivery status updated",
+      message: `Order #${orderId} delivery status changed from ${oldStatus} to ${status}.`,
+      referenceType: "order",
+      referenceId: orderId,
+      dedupeKey: `delivery_status:${orderId}:${status}:${Date.now()}`
+    });
+
     // Notify the customer after the delivery update is safely committed.
     // Replacement deliveries use the separate replacement workflow below.
     if (status === "delivered" && !Number(order.is_replacement)) {
@@ -754,6 +781,15 @@ router.patch("/replacements/:id/status", requireDelivery, async (req, res) => {
     );
     
 await connection.commit();
+
+await notifyAdmins({
+  eventType: nextStatus === "delivered" ? "replacement_delivered" : "replacement_delivery_status",
+  title: nextStatus === "delivered" ? "Replacement delivered by delivery staff" : "Replacement delivery updated",
+  message: `Replacement request #${returnId} status changed to ${nextStatus}.`,
+  referenceType: "return",
+  referenceId: returnId,
+  dedupeKey: `replacement_delivery:${returnId}:${nextStatus}:${Date.now()}`
+});
 
 // Notify customer when replacement delivery is completed.
 if (nextStatus === "delivered") {

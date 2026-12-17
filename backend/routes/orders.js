@@ -5,6 +5,24 @@ const db = require("../db");
 
 const router = express.Router();
 const { sendEmail } = require("../services/emailService");
+// Best-effort notification fan-out after a successful business commit.
+async function notifyAdmins({ eventType, title, message, referenceType, referenceId, dedupeKey }) {
+  try {
+    const [admins] = await db.query("SELECT id FROM admins");
+    for (const admin of admins) {
+      await db.query(
+        `INSERT IGNORE INTO admin_notifications
+          (admin_id, event_type, title, message, reference_type, reference_id, dedupe_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [admin.id, eventType, title, message, referenceType, referenceId, dedupeKey]
+      );
+    }
+  } catch (error) {
+    // Notification failures must never roll back an already completed customer action.
+    console.error("Create admin notification failed:", error.message);
+  }
+}
+
 // ================= SHARED HELPERS =================
 
 function validId(value) {
@@ -672,6 +690,15 @@ router.post("/", requireCustomer, async (req, res) => {
 
     await connection.commit();
 
+    await notifyAdmins({
+      eventType: "order_placed",
+      title: "New customer order",
+      message: `Order ${orderNumber} has been placed and is awaiting confirmation.`,
+      referenceType: "order",
+      referenceId: orderResult.insertId,
+      dedupeKey: `order_placed:${orderResult.insertId}`
+    });
+
     return res.status(201).json({
       success: true,
       message: "Your order has been placed successfully.",
@@ -1033,6 +1060,16 @@ router.post("/:id/return", requireCustomer, async (req, res) => {
 
     await addReturnHistory(connection, created.insertId, null, "requested", "customer", req.customerId, `Customer submitted a ${requestType} request`);
     await connection.commit();
+
+    await notifyAdmins({
+      eventType: requestType === "replacement" ? "replacement_requested" : "return_requested",
+      title: requestType === "replacement" ? "New replacement request" : "New return request",
+      message: `${requestType === "replacement" ? "Replacement" : "Return"} ${returnNumber} submitted for order #${orderId}.`,
+      referenceType: "return",
+      referenceId: created.insertId,
+      dedupeKey: `${requestType}_requested:${created.insertId}`
+    });
+
     return res.status(201).json({
       success: true,
       message: `Your ${requestType} request has been submitted.`,

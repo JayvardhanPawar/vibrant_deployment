@@ -13,15 +13,30 @@ const pool = mysql.createPool({
 
   waitForConnections: true,
   connectionLimit: 10,
+  queueLimit: 0,
+
+  connectTimeout: 15000,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000
 });
 
-// Set the MySQL session timezone for every new connection.
+// Set timezone on every new connection.
 pool.on("connection", (connection) => {
   connection.query("SET time_zone = '+05:30'", (error) => {
     if (error) {
-      console.error("Failed to set MySQL session timezone:", error);
+      console.error(
+        "Failed to set MySQL session timezone:",
+        error.message
+      );
     }
   });
 });
 
+// Handle unexpected pool-level errors.
+pool.on("error", (error) => {
+  console.error("MySQL pool error:", error.code, error.message);
+});
+
 module.exports = pool;
+
+

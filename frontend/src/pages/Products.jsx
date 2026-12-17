@@ -250,14 +250,14 @@ const css = `
   aspect-ratio: 4 / 3;
   padding: 16px;
   display: block;
-  background: #fff6f6;
+  background: #fff;                      /* was #fff6f6 */
+  border-bottom: 1px solid var(--line);  /* separates image from details */
 }
 .products-page .catalog-product-image img {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  mix-blend-mode: multiply;
-  transition: transform 0.6s var(--ease);
+  transition: transform 0.6s var(--ease); /* mix-blend-mode removed */
 }
 .products-page .products-image-placeholder {
   width: 100%;
