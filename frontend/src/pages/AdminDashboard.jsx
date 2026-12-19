@@ -467,7 +467,7 @@ const initialForm = {
   is_best_offer: "0"
 };
 
-const KNOWN_BRANDS = ["Canon", "HP", "Epson", "Brother", "Ricoh", "Kyocera", "Xerox", "Pantum", "Zebra", "TSC"];
+const KNOWN_BRANDS = ["Canon", "HP", "Epson", "Brother", "Ricoh", "Xerox", "Pantum"];
 
 function getSpecValue(product, label) {
   const sections = product.specifications?.sections || [];
