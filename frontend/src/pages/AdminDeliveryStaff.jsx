@@ -5,6 +5,7 @@ import {
   RefreshCw, Wand2, AlertCircle, CheckCircle2, ShieldAlert, Save, Truck
 } from "lucide-react";
 import Navbar from "../components/Navbar";
+import useAdminPermissions from "../hooks/useAdminPermissions";
 
 /* ---------- UI styles only (same red & white theme as AdminDashboard) ---------- */
 const css = `
@@ -12,7 +13,7 @@ const css = `
   --a1: #e11d2e;
   --a2: #b3121f;
   --a3: #7a0b14;
-  --soft: #fdecee;
+  --soft: #ffffff;
   --line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;
@@ -294,6 +295,9 @@ function validate(form, staff, editingId) {
 
 /* ---------- component ---------- */
 export default function AdminDeliveryStaff() {
+  const { can } = useAdminPermissions();
+  const canCreateStaff = can("delivery_staff", "create");
+  const canEditStaff = can("delivery_staff", "edit");
   const [staff, setStaff] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [touched, setTouched] = useState({});
@@ -607,7 +611,7 @@ export default function AdminDeliveryStaff() {
         )}
 
         <div className="adm-layout">
-          <section className={`adm-card ${isEdit ? "is-editing" : ""}`} ref={formCardRef}>
+          {(canCreateStaff || (isEdit && canEditStaff)) && <section className={`adm-card ${isEdit ? "is-editing" : ""}`} ref={formCardRef}>
             <div className="adm-card-head">
               <h2 className="adm-card-title">
                 {isEdit ? <Pencil size={22} /> : <UserPlus size={22} />}
@@ -656,7 +660,7 @@ export default function AdminDeliveryStaff() {
               </div>
               {isEdit && !dirty && <span className="adm-hint">Make a change to enable saving.</span>}
             </form>
-          </section>
+          </section>}
 
           <section className="adm-card">
             <div className="adm-card-head">
@@ -753,15 +757,15 @@ export default function AdminDeliveryStaff() {
                           </div>
                         </div>
                         <div className="adm-row-actions">
-                          <button type="button" onClick={() => startEdit(person)} className="adm-btn"
+                          {canEditStaff && <button type="button" onClick={() => startEdit(person)} className="adm-btn"
                             disabled={busy || pendingId !== null}>
                             <Pencil size={16} /> {editingId === person.id ? "Editing" : "Edit"}
-                          </button>
-                          <button type="button" onClick={() => onToggleClick(person)}
+                          </button>}
+                          {canEditStaff && <button type="button" onClick={() => onToggleClick(person)}
                             disabled={pendingId !== null || busy}
                             className={`adm-btn ${person.is_active ? "adm-btn-danger" : ""}`}>
                             {working ? <><RefreshCw size={15} className="adm-spin" /> Updating…</> : person.is_active ? "Deactivate" : "Activate"}
-                          </button>
+                          </button>}
                         </div>
                       </article>
                     );

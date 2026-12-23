@@ -22,7 +22,7 @@ const css = `
   --red-1: #e11d2e;
   --red-2: #b3121f;
   --red-3: #7a0b14;
-  --red-soft: #fdecee;
+  --red-soft: #ffffff;
   --red-line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;
@@ -889,6 +889,8 @@ export default function ProductDetail() {
   const { addToCart } = useCart();
 
   const [product, setProduct] = useState(null);
+  const [galleryImages, setGalleryImages] = useState([]);
+  const [selectedGalleryImage, setSelectedGalleryImage] = useState(null);
   const [relatedProducts, setRelatedProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -930,6 +932,11 @@ export default function ProductDetail() {
         if (!active) return;
 
         setProduct(data.product);
+        setGalleryImages([]);
+        setSelectedGalleryImage(null);
+
+        const galleryData = await apiRequest(`/products/${id}/images`).catch(() => ({ images: [] }));
+        if (active) setGalleryImages(galleryData.images || []);
 
         const allData = await apiRequest("/products").catch(() => ({}));
 
@@ -1027,7 +1034,16 @@ export default function ProductDetail() {
         <section className="pd-main">
           <div className="pd-gallery">
             <div className="pd-main-image">
-              {product.image_type ? (
+              {galleryImages.length > 0 ? (
+                <img
+                  src={`${API_URL}/products/${product.id}/images/${selectedGalleryImage || galleryImages[0].id}`}
+                  alt={product.name}
+                  onError={(event) => {
+                    event.currentTarget.style.display = "none";
+                    event.currentTarget.nextSibling.style.display = "flex";
+                  }}
+                />
+              ) : product.image_type ? (
                 <img
                   src={imageUrl}
                   alt={product.name}
@@ -1040,12 +1056,36 @@ export default function ProductDetail() {
 
               <div
                 className="pd-image-fallback"
-                style={product.image_type ? undefined : { display: "flex" }}
+                style={galleryImages.length > 0 || product.image_type ? undefined : { display: "flex" }}
               >
                 <ImageOff size={45} />
                 <span>Image unavailable</span>
               </div>
             </div>
+            {galleryImages.length > 1 && (
+              <div className="pd-gallery-thumbnails" style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+                {galleryImages.map((image) => (
+                  <button
+                    key={image.id}
+                    type="button"
+                    onClick={() => setSelectedGalleryImage(image.id)}
+                    aria-label={`View product image ${image.display_order}`}
+                    style={{
+                      width: 76, height: 76, padding: 4, borderRadius: 9,
+                      border: String(selectedGalleryImage || galleryImages[0].id) === String(image.id)
+                        ? "2px solid #e11d2e" : "1px solid #ddd",
+                      background: "#fff", cursor: "pointer"
+                    }}
+                  >
+                    <img
+                      src={`${API_URL}/products/${product.id}/images/${image.id}`}
+                      alt={`${product.name} image ${image.display_order}`}
+                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="pd-product-info">
@@ -1099,12 +1139,12 @@ export default function ProductDetail() {
               {inStock ? (
                 <>
                   <CheckCircle2 size={17} />
-                  In stock ({product.stock_quantity} available)
+                  In stock
                 </>
               ) : (
                 <>
                   <AlertCircle size={17} />
-                  Currently unavailable
+                  Out of stock
                 </>
               )}
             </div>

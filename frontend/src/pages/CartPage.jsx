@@ -18,7 +18,7 @@ const css = `
   --red-1: #e11d2e;
   --red-2: #b3121f;
   --red-3: #7a0b14;
-  --red-soft: #fdecee;
+  --red-soft: #ffffff;
   --line: #f1dcde;
   --ink: #2f1a1d;
   --muted: #75585c;
@@ -125,7 +125,7 @@ const css = `
   justify-content: center;
   overflow: hidden;
   color: #d49aa0;
-  background: #fff7f7;
+  background: #ffffff;
   border-radius: 14px;
 }
 .cart-page .cart-item-image img {

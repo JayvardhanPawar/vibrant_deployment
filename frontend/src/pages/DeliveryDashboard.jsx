@@ -9,7 +9,7 @@ const css = `
   --a1: #e11d2e;
   --a2: #b3121f;
   --a3: #7a0b14;
-  --soft: #fdecee;
+  --soft: #ffffff;
   --line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;
@@ -579,6 +579,8 @@ export default function DeliveryDashboard() {
   const [replacements, setReplacements] = useState([]);
   const [error, setError] = useState("");
   const [forms, setForms] = useState({});
+  const [qrCodes, setQrCodes] = useState({});
+  const [qrBusyId, setQrBusyId] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [tab, setTab] = useState("orders");
   const [editingProfile, setEditingProfile] = useState(false);
@@ -689,6 +691,47 @@ export default function DeliveryDashboard() {
     }
   }
 
+  async function generateUpiQr(order) {
+    setQrBusyId(order.id);
+    setError("");
+    try {
+      const data = await apiRequest(`/delivery/orders/${order.id}/upi-qr`);
+      setQrCodes(old => ({ ...old, [order.id]: data }));
+      updateForm(order.id, "method", "upi");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setQrBusyId(null);
+    }
+  }
+
+  async function shareUpiQr(order) {
+    const qr = qrCodes[order.id];
+    if (!qr?.qr_code_data_url) return;
+
+    try {
+      const response = await fetch(qr.qr_code_data_url);
+      const blob = await response.blob();
+      const file = new File([blob], `${order.order_number}-UPI-QR.png`, { type: "image/png" });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          title: `UPI payment for ${order.order_number}`,
+          text: `Scan to pay ₹${Number(qr.amount).toFixed(2)} for order ${order.order_number}.`,
+          files: [file]
+        });
+      } else {
+        const link = document.createElement("a");
+        link.href = qr.qr_code_data_url;
+        link.download = `${order.order_number}-UPI-QR.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+    } catch (e) {
+      setError(e.message || "Unable to share QR. Please download or display it to the customer.");
+    }
+  }
+
   async function submitCollection(order) {
     const form = forms[order.id] || {};
 
@@ -699,9 +742,12 @@ export default function DeliveryDashboard() {
       await apiRequest(`/delivery/orders/${order.id}/collection`, {
         method: "POST",
         body: JSON.stringify({
-          amount: form.amount ?? order.total_amount,
           collection_method: form.method || "cash",
           transaction_reference: form.reference || "",
+          qr_request_id:
+            (form.method || "cash") === "upi"
+              ? qrCodes[order.id]?.qr_request_id || null
+              : null,
           collection_note: form.note || ""
         })
       });
@@ -1097,6 +1143,13 @@ export default function DeliveryDashboard() {
                   order.payment_status !== "paid" &&
                   !submitted;
 
+                const canGenerateQr =
+                  order.payment_method === "cod" &&
+                  order.payment_status !== "paid" &&
+                  ["out_for_delivery", "delivered"].includes(order.shipping_status) &&
+                  !["submitted", "verified"].includes(order.collection_status);
+                const qr = qrCodes[order.id];
+
                 const available = nextStatuses[order.shipping_status] || [];
 
                 return (
@@ -1266,6 +1319,42 @@ export default function DeliveryDashboard() {
                       </div>
                     )}
 
+                    {canGenerateQr && (
+                      <div className="dd-section">
+                        <h4>Collect COD payment by UPI</h4>
+                        <p className="dd-note">Generate a QR with the exact order amount. Ask the customer to scan and pay. The demo UPI ID must be replaced before accepting real payments.</p>
+                        <button
+                          type="button"
+                          className="dd-btn"
+                          disabled={qrBusyId === order.id}
+                          onClick={() => generateUpiQr(order)}
+                        >
+                          {qrBusyId === order.id ? "Generating QR…" : qr ? "Regenerate UPI QR" : "Generate UPI QR"}
+                        </button>
+                        {qr && (
+                          <div style={{ marginTop: 14, padding: 14, border: "1px solid #f3d3d6", borderRadius: 12, textAlign: "center", background: "#fff" }}>
+                            <strong style={{ display: "block", marginBottom: 6 }}>Pay ₹{Number(qr.amount).toFixed(2)}</strong>
+                            <img
+                              src={qr.qr_code_data_url}
+                              alt={`UPI QR for ${order.order_number}`}
+                              style={{ width: 220, maxWidth: "100%", height: "auto", display: "block", margin: "0 auto" }}
+                            />
+                            <p style={{ margin: "8px 0", fontSize: 12, color: "#7c5b5f" }}>UPI ID: {qr.merchant_upi_id}</p>
+                            {qr.is_demo_upi && (
+                              <p className="dd-note warning">Demo QR only. This placeholder UPI ID cannot receive real payments.</p>
+                            )}
+                            <button
+                              type="button"
+                              className="dd-btn"
+                              onClick={() => shareUpiQr(order)}
+                            >
+                              Share / Download QR
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {order.collection_status === "rejected" && (
                       <p className="dd-note error">
                         Previous payment submission rejected.
@@ -1276,20 +1365,7 @@ export default function DeliveryDashboard() {
                     {canCollect && (
                       <div className="dd-section">
                         <h4>Submit received payment</h4>
-
-                        <label className="dd-field">
-                          Amount
-                          <input
-                            className="dd-input"
-                            type="number"
-                            min="0.01"
-                            step="0.01"
-                            value={form.amount ?? order.total_amount ?? ""}
-                            onChange={e =>
-                              updateForm(order.id, "amount", e.target.value)
-                            }
-                          />
-                        </label>
+                        <p className="dd-note">Order amount: <strong>{money(order.total_amount)}</strong>. Amount is locked and calculated by the server.</p>
 
                         <label className="dd-field">
                           Method

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote,
-  CalendarDays, CheckCircle2, Clock3, Package, RefreshCw, ShoppingBag,
+  Activity, AlertTriangle, Banknote,
+  CalendarDays, CheckCircle2, Package, RefreshCw, ShoppingBag,
   Truck, XCircle, Wallet, TrendingUp, Boxes, RotateCcw
 } from "lucide-react";
 import Navbar from "../components/Navbar";
 import { apiRequest } from "../services/api";
+import useAdminPermissions from "../hooks/useAdminPermissions";
 
 const styles = `
 .vdo { min-height:100vh; color:#3b1f23; background:radial-gradient(900px 420px at 100% -80px,rgba(225,29,46,.07),transparent 70%),#fffafa; font-family:"DM Sans",system-ui,sans-serif; }
@@ -24,7 +25,7 @@ const styles = `
 .vdo-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:15px; margin-bottom:20px; }
 .vdo-card { background:#fff; border:1px solid #f0d9dc; border-radius:17px; padding:19px; box-shadow:0 15px 30px -28px rgba(122,11,20,.45); min-width:0; }
 .vdo-kpi-top { display:flex; justify-content:space-between; align-items:center; gap:10px; color:#84676b; font-size:13px; font-weight:700; }
-.vdo-icon { width:39px; height:39px; display:grid; place-items:center; border-radius:12px; background:#fdecee; color:#cf1d2c; }
+.vdo-icon { width:39px; height:39px; display:grid; place-items:center; border-radius:12px; background:#ffffff; color:#cf1d2c; }
 .vdo-value { margin:13px 0 4px; font-size:clamp(24px,2.4vw,31px); font-weight:850; letter-spacing:-.04em; color:#7a0b14; }
 .vdo-sub { color:#987d80; font-size:12px; }
 .vdo-main { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,.9fr); gap:18px; margin-bottom:18px; }
@@ -88,7 +89,7 @@ const styles = `
 .vdo-link { transition:transform .15s, background .15s; text-decoration:none; }
 .vdo-link:hover { transform:translateY(-2px); }
 .vdo-rank { display:flex; align-items:center; gap:12px; padding:11px 0; }
-.vdo-rank b { width:30px; height:30px; flex:none; display:grid; place-items:center; border-radius:10px; background:#fdecee; color:#b3121f; font-size:12px; }
+.vdo-rank b { width:30px; height:30px; flex:none; display:grid; place-items:center; border-radius:10px; background:#ffffff; color:#b3121f; font-size:12px; }
 .vdo-rank div { flex:1; min-width:0; font-size:13px; }
 .vdo-rank .vdo-track { height:6px; margin-top:6px; }
 .vdo-rank strong { font-size:13px; color:#7a0b14; white-space:nowrap; }
@@ -117,6 +118,7 @@ function Metric({ icon: Icon, label, value, note, color }) {
 }
 
 export default function AdminOverview() {
+  const { can } = useAdminPermissions();
   const [from, setFrom] = useState(startISO);
   const [to, setTo] = useState(todayISO);
   const [data, setData] = useState(null);
@@ -163,7 +165,6 @@ export default function AdminOverview() {
   const topProducts = data?.top_products || [];
 
   const maxSales = useMemo(() => Math.max(1, ...daily.map(x => Number(x.order_value || 0))), [daily]);
-  const maxStatus = Math.max(1, ...statuses.map(x => Number(x.total || 0)));
   const pendingOrders = statuses.filter(x => !["delivered", "cancelled"].includes(String(x.status || "").toLowerCase())).reduce((n,x) => n + Number(x.total || 0), 0);
   const onlinePaid = payments.filter(x => String(x.payment_status || "").toLowerCase() === "paid").reduce((n,x) => n + Number(x.amount || 0), 0);
   const paymentCount = payments.reduce((n,x) => n + Number(x.total_orders || 0), 0);
@@ -235,7 +236,7 @@ export default function AdminOverview() {
             <div className="vdo-metric"><span>Unpublished</span><strong>{number(products.unpublished)}</strong></div>
             <div className="vdo-metric"><span>Low stock</span><strong>{number(products.low_stock)}</strong></div>
             <div className="vdo-metric"><span>Out of stock</span><strong>{number(products.out_of_stock)}</strong></div>
-            <Link className="vdo-link" to="/admin/products">Manage products <Boxes size={15}/></Link>
+            {can("products", "view") && <Link className="vdo-link" to="/admin/products">Manage products <Boxes size={15}/></Link>}
           </article>
 
           <article className="vdo-card">
@@ -245,7 +246,7 @@ export default function AdminOverview() {
             <div className="vdo-metric"><span>COD verified</span><strong>{money(cod.verified_amount)}</strong></div>
             <div className="vdo-metric"><span>COD pending</span><strong>{money(cod.pending_amount)}</strong></div>
             <div className="vdo-metric"><span>Awaiting verification</span><strong>{number(cod.pending_verifications)}</strong></div>
-            <Link className="vdo-link" to="/admin/cod-collections">Review COD collections <Wallet size={15}/></Link>
+            {can("payments_cod", "view") && <Link className="vdo-link" to="/admin/cod-collections">Review COD collections <Wallet size={15}/></Link>}
           </article>
 
           <article className="vdo-card">
@@ -254,7 +255,7 @@ export default function AdminOverview() {
               <span>{staff.full_name || staff.username}</span>
               <strong>{number(staff.delivered_orders)} / {number(staff.assigned_orders)}</strong>
             </div>) : <div className="vdo-empty">No delivery staff activity in this period.</div>}
-            <Link className="vdo-link" to="/admin/delivery-staff-report">View staff report <Activity size={15}/></Link>
+            {can("reports", "view") && <Link className="vdo-link" to="/admin/delivery-staff-report">View staff report <Activity size={15}/></Link>}
           </article>
         </section>
 
@@ -270,11 +271,11 @@ export default function AdminOverview() {
           <article className="vdo-card">
             <div className="vdo-section-title"><h2>Quick actions</h2><Activity size={18}/></div>
             <div className="vdo-links">
-              <Link className="vdo-link" to="/admin/products/add"><Package size={15}/> Add product</Link>
-              <Link className="vdo-link" to="/admin/orders"><ShoppingBag size={15}/> View orders</Link>
-              <Link className="vdo-link" to="/admin/returns"><RotateCcw size={15}/> Returns</Link>
-              <Link className="vdo-link" to="/admin/reports"><TrendingUp size={15}/> Full reports</Link>
-              <Link className="vdo-link" to="/admin/audit-logs"><CheckCircle2 size={15}/> Audit logs</Link>
+              {can("products", "create") && <Link className="vdo-link" to="/admin/products/add"><Package size={15}/> Add product</Link>}
+              {can("orders", "view") && <Link className="vdo-link" to="/admin/orders"><ShoppingBag size={15}/> View orders</Link>}
+              {can("returns_replacements", "view") && <Link className="vdo-link" to="/admin/returns"><RotateCcw size={15}/> Returns</Link>}
+              {can("reports", "view") && <Link className="vdo-link" to="/admin/reports"><TrendingUp size={15}/> Full reports</Link>}
+              {can("audit_logs", "view") && <Link className="vdo-link" to="/admin/audit-logs"><CheckCircle2 size={15}/> Audit logs</Link>}
             </div>
             <p className="vdo-sub" style={{marginTop:15}}>Analytics shown for {from} to {to}. Data refreshes every minute, when you change the range, or when you press Refresh.</p>
           </article>

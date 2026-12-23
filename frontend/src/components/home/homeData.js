@@ -7,24 +7,24 @@ export const categories = [
     icon: Printer,
     keywords: ["printer", "laser", "inkjet", "multifunction", "mfp"],
   },
-  {
-    name: "Ink & Toner",
-    description: "Supplies for everyday printing",
-    icon: Droplets,
-    keywords: ["ink", "toner", "bottle", "refill"],
-  },
+  // {
+  //   name: "Ink & Toner",
+  //   description: "Supplies for everyday printing",
+  //   icon: Droplets,
+  //   keywords: ["ink", "toner", "bottle", "refill"],
+  // },
   {
     name: "Cartridges & Drums",
     description: "Cartridges, drums & imaging units",
     icon: Disc3,
     keywords: ["cartridge", "drum", "imaging"],
   },
-  {
-    name: "Accessories",
-    description: "Parts and printer accessories",
-    icon: Cable,
-    keywords: ["cable", "tray", "roller", "maintenance", "accessory", "adapter"],
-  },
+  // {
+  //   name: "Accessories",
+  //   description: "Parts and printer accessories",
+  //   icon: Cable,
+  //   keywords: ["cable", "tray", "roller", "maintenance", "accessory", "adapter"],
+  // },
   {
     name: "New Arrivals",
     description: "Latest products in store",

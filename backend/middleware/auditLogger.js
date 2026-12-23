@@ -3,6 +3,7 @@ const db = require("../db");
 // These routes already write explicit, more accurate audit events.
 const SKIP_PATHS = [
   /^\/api\/admin\/audit-logs(?:\/|$)/,
+  /^\/api\/admin\/admins?(?:\/|$)/,
   /^\/api\/customer(?:\/|$)/,
   /\/(?:login|logout)$/,
   /\/notifications(?:\/read-all|\/\d+\/read)$/

@@ -12,7 +12,7 @@ const css = `
   --red-1: #e11d2e;
   --red-2: #b3121f;
   --red-3: #7a0b14;
-  --red-soft: #fdecee;
+  --red-soft: #ffffff;
   --line: #f1dcde;
   --ink: #2d171a;
   --muted: #75575b;
@@ -309,7 +309,6 @@ const css = `
 .products-page .catalog-product-pricing strong { font-size: 21px; font-weight: 800; }
 .products-page .catalog-product-pricing del { color: #8f777a; font-size: 12.5px; }
 .products-page .catalog-stock { margin: 0; font-size: 12.5px; font-weight: 700; color: #18794e; }
-.products-page .catalog-stock.low-stock { color: #a85a00; }
 .products-page .catalog-stock.out-stock { color: #8b7a7c; }
 .products-page .catalog-card-footer { margin-top: auto; padding-top: 8px; }
 .products-page .catalog-add-cart {
@@ -453,6 +452,71 @@ function normalizeFilterText(value) {
   return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+function parseSpecifications(value) {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  return value || [];
+}
+
+const SPEC_LABELS = {
+  technology: ["technology", "printing technology"],
+  printerType: ["printer type", "print type", "colour mode", "color mode"],
+  format: ["paper format", "paper size", "format"],
+  functionType: ["function", "function type", "printer function"],
+};
+
+function getSpecificationValue(product, key) {
+  const labels = SPEC_LABELS[key] || [];
+  const specifications = parseSpecifications(product?.specifications);
+  const sections = Array.isArray(specifications)
+    ? specifications
+    : Array.isArray(specifications?.sections)
+      ? specifications.sections
+      : [];
+
+  for (const section of sections) {
+    for (const field of section?.fields || []) {
+      const label = normalizeFilterText(field?.label);
+      if (labels.some((candidate) => label === normalizeFilterText(candidate))) {
+        const value = String(field?.value ?? "").trim();
+        if (value) return value;
+      }
+    }
+  }
+
+  // Backward compatibility for products whose API exposes classification
+  // values as top-level fields rather than inside specifications.
+  const directKeys = {
+    technology: ["technology"],
+    printerType: ["printer_type", "printerType", "printer_type_name"],
+    format: ["paper_format", "paperFormat", "format"],
+    functionType: ["function_type", "functionType"],
+  }[key] || [];
+
+  for (const field of directKeys) {
+    const value = String(product?.[field] ?? "").trim();
+    if (value) return value;
+  }
+
+  return "";
+}
+
+function matchesSpecificationFilter(product, key, selectedValue) {
+  if (!selectedValue) return true;
+  const value = normalizeFilterText(getSpecificationValue(product, key));
+  if (!value) return false;
+
+  const option = SPEC_FILTERS[key]?.options?.[selectedValue];
+  if (!option) return true;
+  const acceptedValues = option.slice(1).map(normalizeFilterText);
+  return acceptedValues.includes(value);
+}
+
 // Each option lists the spellings it should match.
 const SPEC_FILTERS = {
   technology: {
@@ -463,7 +527,10 @@ const SPEC_FILTERS = {
   printerType: {
     label: "Printer type",
     all: "All types",
-    options: { colour: ["Colour", "colour", "color"], mono: ["Monochrome", "mono"] },
+    options: {
+      colour: ["Colour", "colour", "color"],
+      mono: ["Mono", "mono", "monochrome", "black and white", "black/white", "b&w"],
+    },
   },
   format: {
     label: "Paper format",
@@ -474,8 +541,9 @@ const SPEC_FILTERS = {
     label: "Function",
     all: "All functions",
     options: {
-      single: ["Single function", "singlefunction"],
-      multi: ["Multifunction", "multifunction"],
+      single: ["Single Function", "single function", "singlefunction", "single"],
+      multi: ["Multifunction", "multifunction", "multi function", "multi-function"],
+
     },
   },
 };
@@ -529,7 +597,7 @@ function ProductCard({ product, added, onAdd }) {
   const price = Number(product.price || 0);
   const mrp = Number(product.mrp || 0);
   const discounted = mrp > price;
-  const stockClass = stock <= 0 ? "out-stock" : stock <= 5 ? "low-stock" : "";
+  const stockClass = stock <= 0 ? "out-stock" : "";
 
   return (
     <article className="catalog-product-card">
@@ -555,7 +623,7 @@ function ProductCard({ product, added, onAdd }) {
           {discounted && <del>{money(mrp)}</del>}
         </div>
         <p className={`catalog-stock ${stockClass}`}>
-          {stock <= 0 ? "Out of stock" : stock <= 5 ? `Only ${stock} left` : `${stock} in stock`}
+          {stock <= 0 ? "Out of stock" : "In stock"}
         </p>
         {product.warranty && <p className="catalog-warranty">Warranty: {product.warranty}</p>}
 
@@ -586,7 +654,17 @@ export default function Products() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState(urlSearch);
   const [category, setCategory] = useState(urlCategory);
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [filters, setFilters] = useState(() => ({
+    ...EMPTY_FILTERS,
+    brand: searchParams.get("brand") || "",
+    technology: searchParams.get("technology") || "",
+    printerType: searchParams.get("printerType") || "",
+    format: searchParams.get("format") || "",
+    functionType: searchParams.get("functionType") || "",
+    availability: searchParams.get("availability") || "",
+    minPrice: searchParams.get("minPrice") || "",
+    maxPrice: searchParams.get("maxPrice") || "",
+  }));
   const [sort, setSort] = useState("newest");
   const [addedProductId, setAddedProductId] = useState(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -618,6 +696,29 @@ export default function Products() {
   // Keep filters in sync with navbar category/search links.
   useEffect(() => setSearch(urlSearch), [urlSearch]);
   useEffect(() => setCategory(urlCategory), [urlCategory]);
+
+  useEffect(() => {
+    setFilters({
+      ...EMPTY_FILTERS,
+      brand: searchParams.get("brand") || "",
+      technology: searchParams.get("technology") || "",
+      printerType: searchParams.get("printerType") || "",
+      format: searchParams.get("format") || "",
+      functionType: searchParams.get("functionType") || "",
+      availability: searchParams.get("availability") || "",
+      minPrice: searchParams.get("minPrice") || "",
+      maxPrice: searchParams.get("maxPrice") || "",
+    });
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (searchParams.get("view") !== "brands" || searchParams.get("brand")) return undefined;
+    setFiltersOpen(true);
+    const timer = window.setTimeout(() => {
+      document.getElementById("filter-brand")?.focus();
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [searchParams]);
 
   useEffect(() => () => clearTimeout(addedTimer.current), []);
 
@@ -653,7 +754,6 @@ export default function Products() {
 
     const result = products.filter((product) => {
       const text = getProductText(product);
-      const normalized = normalizeFilterText(text);
       const price = Number(product.price || 0);
       const inStock = Number(product.stock_quantity || 0) > 0;
 
@@ -661,11 +761,9 @@ export default function Products() {
         (!query || text.includes(query)) &&
         (!category || same(product.category, category)) &&
         (!brand || same(product.brand, brand)) &&
-        Object.entries(SPEC_FILTERS).every(([key, { options }]) => {
-          if (!filters[key]) return true;
-          const [, ...spellings] = options[filters[key]];
-          return spellings.some((word) => normalized.includes(word));
-        }) &&
+        Object.keys(SPEC_FILTERS).every((key) =>
+          matchesSpecificationFilter(product, key, filters[key])
+        ) &&
         (availability !== "in-stock" || inStock) &&
         (availability !== "out-of-stock" || !inStock) &&
         (minPrice === "" || price >= Number(minPrice)) &&
@@ -683,12 +781,19 @@ export default function Products() {
     return result.sort(sorters[sort]);
   }, [products, search, category, filters, sort]);
 
-  const setFilter = (key, value) => setFilters((current) => ({ ...current, [key]: value }));
-
   function setParam(key, value) {
     const next = new URLSearchParams(searchParams);
     if (value) next.set(key, value);
     else next.delete(key);
+    setSearchParams(next, { replace: true });
+  }
+
+  function setFilter(key, value) {
+    setFilters((current) => ({ ...current, [key]: value }));
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key === "brand" && value) next.delete("view");
     setSearchParams(next, { replace: true });
   }
 

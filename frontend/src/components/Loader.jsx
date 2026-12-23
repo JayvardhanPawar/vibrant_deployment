@@ -28,7 +28,7 @@ const css = `
 
 /* Logo with spinning rings */
 .vi-mark { position: relative; width: 132px; height: 132px; display: grid; place-items: center; }
-.vi-ring { position: absolute; inset: 0; border-radius: 50%; border: 4px solid #fdecee; border-top-color: #e11d2e; animation: vi-spin 1.1s linear infinite; }
+.vi-ring { position: absolute; inset: 0; border-radius: 50%; border: 4px solid #ffffff; border-top-color: #e11d2e; animation: vi-spin 1.1s linear infinite; }
 .vi-ring.two { inset: 11px; border-width: 3px; border-top-color: transparent; border-bottom-color: #7a0b14; animation-duration: 1.6s; animation-direction: reverse; }
 .vi-logo {
   width: 82px;
@@ -56,7 +56,7 @@ const css = `
 .vi-word span { display: inline-block; animation: vi-wave 1.8s ease-in-out infinite; }
 
 /* Progress bar */
-.vi-bar { width: 190px; height: 5px; overflow: hidden; border-radius: 999px; background: #fdecee; }
+.vi-bar { width: 190px; height: 5px; overflow: hidden; border-radius: 999px; background: #ffffff; }
 .vi-bar i { display: block; width: 40%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #e11d2e, #7a0b14); animation: vi-slide 1.4s ease-in-out infinite; }
 .vi-text { margin: 0; color: #7c5b5f; font-size: 14.5px; font-weight: 600; }
 

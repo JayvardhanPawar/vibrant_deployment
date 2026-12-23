@@ -61,7 +61,7 @@ const css = `
 .al-avatar { width:36px; height:36px; flex:none; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:800; color:#a71927; background:linear-gradient(135deg,#ffe3e6,#ffc9ce); }
 .al-badge { display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:30px; font-size:11px; font-weight:800; white-space:nowrap; }
 .al-badge::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.al-badge.red { background:#fdecee; color:#b01828; }
+.al-badge.red { background:#ffffff; color:#b01828; }
 .al-badge.green { background:#e7f7ee; color:#157347; }
 .al-badge.blue { background:#e9f1ff; color:#1d5bbf; }
 .al-badge.violet { background:#f1ecff; color:#6236c9; }

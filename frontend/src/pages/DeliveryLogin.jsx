@@ -9,7 +9,7 @@ const css = `
   --a1: #e11d2e;
   --a2: #b3121f;
   --a3: #7a0b14;
-  --soft: #fdecee;
+  --soft: #ffffff;
   --line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;

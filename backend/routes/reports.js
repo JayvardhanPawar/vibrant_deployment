@@ -1,47 +1,9 @@
 const express = require("express");
 const jwt = require("jsonwebtoken");
 const db = require("../db");
+const { requireAdmin, requireAnyPermission } = require("../middleware/adminAuth");
 
 const router = express.Router();
-
-function readCookie(req, name) {
-  const part = (req.headers.cookie || "")
-    .split(";")
-    .map((item) => item.trim())
-    .find((item) => item.startsWith(`${name}=`));
-
-  if (!part) return null;
-
-  try {
-    return decodeURIComponent(part.slice(name.length + 1));
-  } catch {
-    return null;
-  }
-}
-
-function requireAdmin(req, res, next) {
-  const bearer = req.headers.authorization?.startsWith("Bearer ")
-    ? req.headers.authorization.slice(7)
-    : null;
-  const token = readCookie(req, "admin_session") || bearer;
-
-  if (!token) {
-    return res.status(401).json({ message: "Admin authentication required" });
-  }
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    if (!decoded.id || !decoded.username) {
-      return res.status(401).json({ message: "Invalid admin session" });
-    }
-
-    req.admin = decoded;
-    next();
-  } catch {
-    return res.status(401).json({ message: "Invalid or expired admin session" });
-  }
-}
 
 function validDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -52,7 +14,7 @@ function validDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-router.get("/summary", requireAdmin, async (req, res) => {
+router.get("/summary", requireAdmin, requireAnyPermission([["reports", "view"], ["dashboard", "view"]]), async (req, res) => {
   const today = new Date();
   const defaultTo = today.toISOString().slice(0, 10);
   const defaultFromDate = new Date(today);

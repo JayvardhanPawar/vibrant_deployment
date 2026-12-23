@@ -113,8 +113,9 @@ export default function Home() {
         <HeroSection onChooseCategory={chooseCategory} />
         <CategoryTicker />
         <BenefitsBar />
-        <Offers onSearch={searchCatalog} />
         <BestDeals products={products} />
+        <Offers onSearch={searchCatalog} />
+        
         <CategorySection activeCategory={activeCategory} onChooseCategory={chooseCategory} />
         <NewArrivals products={products} />
         <BudgetPicks products={products} />

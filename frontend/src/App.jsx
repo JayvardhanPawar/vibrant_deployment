@@ -19,6 +19,7 @@ import AdminCODCollections from "./pages/AdminCODCollections";
 import AdminDeliveryStaff from "./pages/AdminDeliveryStaff";
 import ReportsDashboard from "./pages/ReportsDashboard";
 import AdminAuditLogs from "./pages/AdminAuditLogs";
+import AdminManagement from "./pages/AdminManagement";
 
 import CustomerLogin from "./pages/CustomerLogin";
 import CustomerRegister from "./pages/CustomerRegister";
@@ -30,27 +31,53 @@ import CustomerOrderDetail from "./pages/CustomerOrderDetail";
 import DeliveryLogin from "./pages/DeliveryLogin";
 import DeliveryDashboard from "./pages/DeliveryDashboard";
 
-// Existing admin cookie session guard
-function ProtectedRoute({ children }) {
+const ORDER_DETAIL_MODULES = ["orders", "returns_replacements", "refunds", "payments_cod"];
+
+// Admin route guard checks both the current cookie session and module access.
+function AccessDenied({ admin }) {
+  const destinations = [
+    ["dashboard", "Overview", "/admin/dashboard"], ["products", "Products", "/admin/products"],
+    ["orders", "Orders", "/admin/orders"], ["returns_replacements", "Returns", "/admin/returns"],
+    ["delivery_staff", "Delivery Staff", "/admin/delivery-staff"], ["payments_cod", "COD Collections", "/admin/cod-collections"],
+    ["reports", "Reports", "/admin/reports"], ["audit_logs", "Audit Logs", "/admin/audit-logs"]
+  ].filter(([key]) => admin?.role === "master" || admin?.permissions?.[key]?.view === true);
+  return <div style={{ minHeight: "55vh", display: "grid", placeItems: "center", padding: 24, textAlign: "center" }}>
+    <div><h2 style={{ color: "#7a0b14" }}>Access restricted</h2><p>Your admin account does not have permission to open this module.</p>
+      <p>Open a module assigned to your account:</p>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 12 }}>{destinations.map(([key, label, path]) => <a key={key} href={path}>{label}</a>)}</div>
+    </div>
+  </div>;
+}
+
+function ProtectedRoute({ children, moduleKey, anyModuleKeys, masterOnly = false }) {
   const [status, setStatus] = useState("checking");
+  const [admin, setAdmin] = useState(null);
   useEffect(() => {
     let mounted = true;
     apiRequest("/admin/me")
-      .then(() => {
-        if (mounted) {
-          localStorage.setItem("admin_session_active", "1");
-          setStatus("valid");
-        }
+      .then((data) => {
+        if (!mounted) return;
+        const currentAdmin = data.admin || {};
+        setAdmin(currentAdmin);
+        localStorage.setItem("admin_session_active", "1");
+        localStorage.setItem("admin_access", JSON.stringify(currentAdmin));
+        const moduleAccess = anyModuleKeys?.length
+          ? anyModuleKeys.some((key) => currentAdmin.role === "master" || currentAdmin.permissions?.[key]?.view === true)
+          : (!moduleKey || currentAdmin.role === "master" || currentAdmin.permissions?.[moduleKey]?.view === true);
+        const permitted = moduleAccess && (!masterOnly || currentAdmin.role === "master");
+        setStatus(permitted ? "valid" : "denied");
       })
       .catch(() => {
         if (mounted) {
           localStorage.removeItem("admin_session_active");
+          localStorage.removeItem("admin_access");
           setStatus("invalid");
         }
       });
     return () => { mounted = false; };
-  }, []);
-  if (status === "checking") return <div style={{ padding: 32, textAlign: "center" }}>Checking admin session...</div>;
+  }, [moduleKey, anyModuleKeys, masterOnly]);
+  if (status === "checking") return <div style={{ padding: 32, textAlign: "center" }}>Checking admin access...</div>;
+  if (status === "denied") return <AccessDenied admin={admin} />;
   return status === "valid" ? children : <Navigate to="/admin/login" replace />;
 }
 
@@ -83,24 +110,25 @@ export default function App() {
     <Route path="/contact" element={<Contact />} />
 
     <Route path="/admin/login" element={<AdminLogin />} />
-    <Route path="/admin/dashboard" element={<ProtectedRoute><AdminOverview /></ProtectedRoute>} />
-    <Route path="/admin/products/add" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
-    <Route path="/admin/products" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
-    <Route path="/admin/orders" element={<ProtectedRoute><AdminOrders /></ProtectedRoute>} />
-    <Route path="/admin/returns" element={<ProtectedRoute><AdminReturns /></ProtectedRoute>} />
-    <Route path="/admin/orders/:id" element={<ProtectedRoute><AdminOrderDetail /></ProtectedRoute>} />
-    <Route path="/admin/delivery-staff" element={<ProtectedRoute><AdminDeliveryStaff /></ProtectedRoute>} />
+    <Route path="/admin/dashboard" element={<ProtectedRoute moduleKey="dashboard"><AdminOverview /></ProtectedRoute>} />
+    <Route path="/admin/products/add" element={<ProtectedRoute moduleKey="products"><AdminDashboard /></ProtectedRoute>} />
+    <Route path="/admin/products" element={<ProtectedRoute moduleKey="products"><AdminDashboard /></ProtectedRoute>} />
+    <Route path="/admin/orders" element={<ProtectedRoute moduleKey="orders"><AdminOrders /></ProtectedRoute>} />
+    <Route path="/admin/returns" element={<ProtectedRoute moduleKey="returns_replacements"><AdminReturns /></ProtectedRoute>} />
+    <Route path="/admin/orders/:id" element={<ProtectedRoute anyModuleKeys={ORDER_DETAIL_MODULES}><AdminOrderDetail /></ProtectedRoute>} />
+    <Route path="/admin/delivery-staff" element={<ProtectedRoute moduleKey="delivery_staff"><AdminDeliveryStaff /></ProtectedRoute>} />
     <Route
   path="/admin/delivery-staff-report"
   element={
-    <ProtectedRoute>
+    <ProtectedRoute moduleKey="reports">
       <AdminDeliveryStaffReport />
     </ProtectedRoute>
   }
 />
-    <Route path="/admin/cod-collections" element={<ProtectedRoute><AdminCODCollections /></ProtectedRoute>} />
-    <Route path="/admin/reports" element={<ProtectedRoute><ReportsDashboard /></ProtectedRoute>} />
-    <Route path="/admin/audit-logs" element={<ProtectedRoute><AdminAuditLogs /></ProtectedRoute>} />
+    <Route path="/admin/cod-collections" element={<ProtectedRoute moduleKey="payments_cod"><AdminCODCollections /></ProtectedRoute>} />
+    <Route path="/admin/reports" element={<ProtectedRoute moduleKey="reports"><ReportsDashboard /></ProtectedRoute>} />
+    <Route path="/admin/audit-logs" element={<ProtectedRoute moduleKey="audit_logs"><AdminAuditLogs /></ProtectedRoute>} />
+    <Route path="/admin/admins" element={<ProtectedRoute moduleKey="admin_management" masterOnly><AdminManagement /></ProtectedRoute>} />
 
     <Route path="/delivery/login" element={<DeliveryLogin />} />
     <Route path="/delivery/dashboard" element={<DeliveryProtectedRoute><DeliveryDashboard /></DeliveryProtectedRoute>} />

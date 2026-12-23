@@ -1,8 +1,5 @@
 
-export const API_URL = (
-  // import.meta.env.VITE_API_URL || "http://localhost:5000/api"
-  import.meta.env.VITE_API_URL || "https://energetic-slategray-aardvark-15.hostingersite.com/api"
-).replace(/\/+$/, "");
+export const API_URL = "/api";
 
 // Get customer authentication token
 export function getToken() {
@@ -20,7 +17,7 @@ export async function apiRequest(endpoint, options = {}) {
 
   const token = getToken();
 
-  // Attach JWT only when available
+  // Attach JWT when available
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -34,13 +31,21 @@ export async function apiRequest(endpoint, options = {}) {
     headers["Content-Type"] = "application/json";
   }
 
-  const response = await fetch(`${API_URL}${endpoint}`, {
-    ...options,
-    credentials: "include",
-    headers,
-  });
+  // Normalize endpoint
+  const normalizedEndpoint = endpoint.startsWith("/")
+    ? endpoint
+    : `/${endpoint}`;
 
-  // Handle empty or non-JSON responses safely
+  const response = await fetch(
+    `${API_URL}${normalizedEndpoint}`,
+    {
+      ...options,
+      credentials: "include",
+      headers,
+    }
+  );
+
+  // Handle empty or non-JSON responses
   const responseText = await response.text();
 
   let data = {};
@@ -48,26 +53,28 @@ export async function apiRequest(endpoint, options = {}) {
   try {
     data = responseText ? JSON.parse(responseText) : {};
   } catch {
-    data = { message: responseText || "Invalid server response" };
+    data = {
+      message: responseText || "Invalid server response",
+    };
   }
 
- 
+  // Handle API errors
   if (!response.ok) {
-  const error = new Error(
-    data.message || `Request failed with status ${response.status}`
-  );
+    const error = new Error(
+      data.message || `Request failed with status ${response.status}`
+    );
 
-  error.status = response.status;
-  error.data = data;
+    error.status = response.status;
+    error.data = data;
 
-  console.error("API Error:", {
-    status: response.status,
-    endpoint,
-    response: data,
-  });
+    console.error("API Error:", {
+      status: response.status,
+      endpoint: normalizedEndpoint,
+      response: data,
+    });
 
-  throw error;
-}
+    throw error;
+  }
 
   return data;
 }

@@ -1,15 +1,45 @@
 import { Link } from "react-router-dom";
 import {
-  ShoppingBag,
-  Mail,
-  Phone,
-  MapPin,
   Truck,
   ShieldCheck,
   Headphones,
   BadgeCheck,
   ArrowUp,
 } from "lucide-react";
+
+/* Brand icons are inline SVGs because newer lucide-react versions
+   no longer ship the LinkedIn / Facebook / Instagram logos. */
+const SOCIAL_LINKS = [
+  {
+    label: "LinkedIn",
+    href: "https://www.linkedin.com/company/vibrant-infotech/",
+    icon: (
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+        <path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM3 9.75h4V21H3zM9.5 9.75h3.8v1.54h.05c.53-1 1.83-2.06 3.77-2.06 4.03 0 4.78 2.65 4.78 6.1V21h-4v-5.03c0-1.2-.02-2.75-1.68-2.75-1.68 0-1.94 1.31-1.94 2.66V21h-4z" />
+      </svg>
+    ),
+  },
+  {
+    label: "Facebook",
+    href: "https://www.facebook.com/profile.php?id=61597378175216",
+    icon: (
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+        <path d="M13.5 21v-7.5H16l.5-3h-3V8.6c0-.9.4-1.6 1.7-1.6h1.4V4.3c-.6-.1-1.4-.2-2.3-.2-2.4 0-4 1.5-4 4.1v2.3H7.5v3h2.8V21z" />
+      </svg>
+    ),
+  },
+  {
+    label: "Instagram",
+    href: "https://www.instagram.com/vibrant.infotech/",
+    icon: (
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="5" />
+        <circle cx="12" cy="12" r="4" />
+        <circle cx="17.3" cy="6.7" r="1.1" fill="currentColor" stroke="none" />
+      </svg>
+    ),
+  },
+];
 
 const css = `
 .footer {
@@ -21,6 +51,9 @@ const css = `
   --ink: #3b1f23;
   --muted: #7c5b5f;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --cols: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr);
+  --gap: 44px;
+  text-align: left;
   width: 100%;
   box-sizing: border-box;
   position: relative;
@@ -41,6 +74,14 @@ const css = `
   animation: footer-line 6s linear infinite;
 }
 
+/* same width and padding maths for all three rows */
+.footer-trust-inner,
+.footer-main,
+.footer-bottom-inner {
+  box-sizing: border-box;
+  width: 100%;
+}
+
 /* ---------- TRUST STRIP ---------- */
 .footer-trust {
   background: #ffffff;
@@ -51,8 +92,8 @@ const css = `
   margin: 0 auto;
   padding: 22px 5%;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px;
+  grid-template-columns: var(--cols);
+  gap: var(--gap);
 }
 .trust-item {
   display: flex;
@@ -83,7 +124,7 @@ const css = `
   font-weight: 750;
   color: var(--red-3);
 }
-.trust-item span {
+.trust-item div span {
   font-size: 12px;
   color: var(--muted);
 }
@@ -94,38 +135,30 @@ const css = `
   margin: 0 auto;
   padding: 48px 5% 36px;
   display: grid;
-  grid-template-columns: 1.5fr 1fr 1fr 1.2fr;
-  gap: 44px;
+  grid-template-columns: var(--cols);
+  gap: var(--gap);
+  align-items: start;
 }
 .footer-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  text-decoration: none;
-}
-.footer-brand-icon {
-  width: 42px;
-  height: 42px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  color: #ffffff;
-  background: linear-gradient(135deg, var(--red-1), var(--red-2));
-  border-radius: 12px;
-  box-shadow: 0 10px 20px -10px rgba(225, 29, 46, 0.9);
-  transition: transform 0.5s var(--ease);
+  gap: 10px;
+  height: 45px;
+  text-decoration: none;
 }
-.footer-brand:hover .footer-brand-icon {
-  transform: rotate(-10deg) scale(1.08);
+.footer-brand-logo {
+  width: 45px;
+  height: 45px;
+  object-fit: contain;
 }
 .footer-brand-name {
-  font-size: 22px;
-  font-weight: 850;
-  letter-spacing: -0.8px;
-  color: var(--red-3);
+  font-size: 21px;
+  font-weight: 800;
+  color: #ff0000;
+  white-space: nowrap;
 }
 .footer-brand-name span {
-  color: var(--red-1);
+  color: #870000;
 }
 .footer-about {
   margin: 16px 0 0;
@@ -134,10 +167,38 @@ const css = `
   line-height: 1.7;
   color: var(--muted);
 }
+
+/* ---------- SOCIAL ---------- */
+.footer-social {
+  display: flex;
+  gap: 12px;
+  margin-top: 20px;
+}
+.footer-social a {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--red-soft);
+  border: 1px solid #f7c9ce;
+  color: var(--red-2);
+  transition: background 0.3s ease, color 0.3s ease, transform 0.4s var(--ease);
+}
+.footer-social a:hover {
+  background: var(--red-1);
+  color: #ffffff;
+  transform: translateY(-3px);
+}
+
 .footer-col h4 {
   position: relative;
-  margin: 0 0 18px;
-  padding-bottom: 10px;
+  display: flex;
+  align-items: center;
+  height: 45px; /* same height as the logo row */
+  margin: 0 0 16px;
+  padding: 0;
   font-size: 13.5px;
   font-weight: 800;
   letter-spacing: 0.4px;
@@ -190,6 +251,7 @@ const css = `
   line-height: 1.55;
   font-weight: 600;
   text-decoration: none;
+  overflow-wrap: anywhere;
   transition: color 0.25s ease;
 }
 a.footer-contact-item:hover {
@@ -210,11 +272,10 @@ a.footer-contact-item:hover {
   max-width: 1440px;
   margin: 0 auto;
   padding: 16px 5%;
-  display: flex;
+  display: grid;
+  grid-template-columns: var(--cols);
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  gap: var(--gap);
 }
 .footer-copy {
   font-size: 12.5px;
@@ -225,7 +286,9 @@ a.footer-contact-item:hover {
   color: var(--red-2);
 }
 .footer-legal {
+  grid-column: span 2;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 22px;
 }
@@ -239,7 +302,14 @@ a.footer-contact-item:hover {
 .footer-legal a:hover {
   color: var(--red-1);
 }
+.footer-legal span {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
 .footer-top-btn {
+  justify-self: start;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -269,42 +339,31 @@ a.footer-contact-item:hover {
 
 /* ---------- TABLET ---------- */
 @media (max-width: 1050px) {
-  .footer-trust-inner {
-    grid-template-columns: repeat(2, 1fr);
-    padding-left: 3%;
-    padding-right: 3%;
+  .footer {
+    --cols: minmax(0, 1fr) minmax(0, 1fr);
+    --gap: 32px;
   }
-  .footer-main {
-    grid-template-columns: 1fr 1fr;
-    gap: 36px;
-    padding-left: 3%;
-    padding-right: 3%;
-  }
+  .footer-trust-inner,
+  .footer-main,
   .footer-bottom-inner {
     padding-left: 3%;
     padding-right: 3%;
   }
+  .footer-legal { grid-column: auto; }
+  .footer-top-btn { grid-column: 1 / -1; }
 }
 
 /* ---------- MOBILE ---------- */
 @media (max-width: 640px) {
-  .footer { margin-top: 40px; }
-  .footer-trust-inner {
-    grid-template-columns: 1fr;
-    gap: 16px;
-    padding: 20px 17px;
+  .footer {
+    --cols: minmax(0, 1fr);
+    --gap: 26px;
+    margin-top: 40px;
   }
-  .footer-main {
-    grid-template-columns: 1fr;
-    gap: 30px;
-    padding: 34px 17px 26px;
-  }
-  .footer-bottom-inner {
-    padding: 16px 17px;
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .footer-legal { flex-wrap: wrap; gap: 14px; }
+  .footer-trust-inner { gap: 16px; padding: 20px 17px; }
+  .footer-main { padding: 34px 17px 26px; }
+  .footer-bottom-inner { gap: 14px; padding: 16px 17px; }
+  .footer-legal { gap: 14px; }
 }
 
 /* ---------- ACCESSIBILITY ---------- */
@@ -320,31 +379,6 @@ a.footer-contact-item:hover {
     animation: none !important;
     transition: none !important;
   }
-}
-
-
-.footer-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-decoration: none;
-}
-
-.footer-brand-logo {
-  width: 45px;
-  height: 45px;
-  object-fit: contain;
-}
-
-.footer-brand-name {
-  font-size: 21px;
-  font-weight: 800;
-  color: #ff0000;
-  white-space: nowrap;
-}
-
-.footer-brand-name span {
-  color: #870000;
 }
 `;
 
@@ -397,21 +431,32 @@ export default function Footer() {
       <div className="footer-main">
         <div className="footer-col">
           <Link to="/" className="footer-brand">
-  <img
-    src="/Vlogo.png"
-    alt="Vibrant Infotech"
-    className="footer-brand-logo"
-  />
+            <img src="/Vlogo.png" alt="Vibrant Infotech" className="footer-brand-logo" />
+            <span className="footer-brand-name">
+              Vibrant<span>Infotech</span>
+            </span>
+          </Link>
 
-  <span className="footer-brand-name">
-    Vibrant<span>Infotech</span>
-  </span>
-</Link>
           <p className="footer-about">
             Your trusted source for laser, inkjet and barcode printers,
             toners &amp; cartridges, and accessories — genuine products,
             fair prices and reliable service.
           </p>
+
+          <div className="footer-social">
+            {SOCIAL_LINKS.map(({ label, href, icon }) => (
+              <a
+                key={label}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Vibrant Infotech on ${label}`}
+                title={label}
+              >
+                {icon}
+              </a>
+            ))}
+          </div>
         </div>
 
         <div className="footer-col">
@@ -429,30 +474,23 @@ export default function Footer() {
         <div className="footer-col">
           <h4>Categories</h4>
           <ul>
-            <li><Link to="/products?category=Laser Printers">Laser Printers</Link></li>
-            <li><Link to="/products?category=Inkjet Printers">Inkjet Printers</Link></li>
-            <li><Link to="/products?category=Barcode Printers">Barcode Printers</Link></li>
-            <li><Link to="/products?category=Multifunction Printers">Multifunction Printers</Link></li>
-            <li><Link to="/products?category=Toners%20%26%20Cartridges">Toners &amp; Cartridges</Link></li>
-            <li><Link to="/products?category=Accessories">Accessories</Link></li>
+            <li><Link to="/products?category=Printers" onClick={scrollToTop}>Printers</Link></li>
+            <li><Link to="/products?category=Toner%20Cartridges" onClick={scrollToTop}>Toner Cartridges</Link></li>
+            <li><Link to="/products?category=Ink%20Cartridges" onClick={scrollToTop}>Ink Cartridges</Link></li>
+            <li><Link to="/products?category=Drum%20Units" onClick={scrollToTop}>Drum Units</Link></li>
+            <li><Link to="/products?category=Printer%20Parts" onClick={scrollToTop}>Printer Parts</Link></li>
+            <li><Link to="/products?category=Printer%20Accessories" onClick={scrollToTop}>Printer Accessories</Link></li>
+            <li><Link to="/products?category=Labels%20%26%20Ribbons" onClick={scrollToTop}>Labels &amp; Ribbons</Link></li>
           </ul>
         </div>
 
         <div className="footer-col">
           <h4>Contact Us</h4>
           <div className="footer-contact">
-            <a href="tel:+910000000000" className="footer-contact-item">
-              <Phone size={17} />
-              +91 00000 00000
-            </a>
-            <a href="mailto:support@vibrantinfotech.com" className="footer-contact-item">
-              <Mail size={17} />
-              support@vibrantinfotech.com
-            </a>
-            <div className="footer-contact-item">
-              <MapPin size={17} />
-              <span>Your shop address,<br />City, State - PIN</span>
-            </div>
+            <Link to="/contact" className="footer-contact-item">
+              <Headphones size={17} />
+              Contact our support team
+            </Link>
           </div>
         </div>
       </div>
@@ -465,9 +503,8 @@ export default function Footer() {
           </div>
 
           <div className="footer-legal">
-            <Link to="/contact">Privacy Policy</Link>
-            <Link to="/contact">Terms &amp; Conditions</Link>
-            <Link to="/contact">Shipping &amp; Returns</Link>
+            <Link to="/contact">Contact &amp; Support</Link>
+            <span>For order, shipping and return assistance, contact our team.</span>
           </div>
 
           <button type="button" className="footer-top-btn" onClick={scrollToTop}>

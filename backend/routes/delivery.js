@@ -1,7 +1,9 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const QRCode = require("qrcode");
 const db = require("../db");
+const { requireAdmin, requirePermission, requireAnyPermission } = require("../middleware/adminAuth");
 
 const router = express.Router();
 const { sendEmail } = require("../services/emailService");
@@ -48,30 +50,6 @@ function readCookie(req, name) {
     return decodeURIComponent(part.slice(name.length + 1));
   } catch {
     return null;
-  }
-}
-
-function requireAdmin(req, res, next) {
-  const bearer = req.headers.authorization?.startsWith("Bearer ")
-    ? req.headers.authorization.slice(7)
-    : null;
-  const token = readCookie(req, "admin_session") || bearer;
-
-  if (!token) {
-    return res.status(401).json({ message: "Admin authentication required" });
-  }
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    if (!decoded.id || !decoded.username) {
-      return res.status(401).json({ message: "Invalid admin session" });
-    }
-
-    req.admin = decoded;
-    next();
-  } catch {
-    return res.status(401).json({ message: "Invalid or expired admin session" });
   }
 }
 
@@ -487,24 +465,118 @@ Thank you.`
   }
 });
 
-// Submit collection; payment remains pending until admin verification.
-router.post("/orders/:id/collection", requireDelivery, async (req, res) => {
+// Generate an order-specific UPI QR for a COD order.
+// The amount always comes from the database, never from the browser.
+router.get("/orders/:id/upi-qr", requireDelivery, async (req, res) => {
   const orderId = validId(req.params.id);
-  const amount = Number(req.body.amount);
-  const method = String(req.body.collection_method || "").toLowerCase();
-  const reference =
-    String(req.body.transaction_reference || "").trim().slice(0, 150) || null;
-  const note =
-    String(req.body.collection_note || "").trim().slice(0, 2000) || null;
 
   if (!orderId) {
     return res.status(400).json({ message: "Invalid order ID" });
   }
 
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return res.status(400).json({
-      message: "Enter a valid collection amount"
+  try {
+    const [rows] = await db.query(
+      `SELECT id, order_number, total_amount, payment_method, payment_status,
+              shipping_status, delivery_staff_id
+       FROM orders WHERE id = ? LIMIT 1`,
+      [orderId]
+    );
+    const order = rows[0];
+
+    if (!order || String(order.delivery_staff_id) !== String(req.deliveryStaff.id)) {
+      return res.status(404).json({ message: "Assigned order not found" });
+    }
+    if (order.payment_method !== "cod") {
+      return res.status(409).json({ message: "UPI QR is available only for COD orders" });
+    }
+    if (order.payment_status === "paid") {
+      return res.status(409).json({ message: "This order is already paid" });
+    }
+    if (!["out_for_delivery", "delivered"].includes(order.shipping_status)) {
+      return res.status(409).json({ message: "UPI QR can be generated when the order is out for delivery" });
+    }
+
+    const amount = Number(order.total_amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ message: "Order has an invalid payable amount" });
+    }
+
+    // Demo value is only a placeholder. Replace MERCHANT_UPI_ID before real collection.
+    const merchantUpiId = String(process.env.MERCHANT_UPI_ID || "vibrantdemo@oksbi").trim();
+    const merchantName = String(process.env.MERCHANT_UPI_NAME || "Vib Ecom Demo").trim();
+    if (!/^[\w.\-]{2,256}@[\w.-]{2,64}$/.test(merchantUpiId)) {
+      return res.status(503).json({ message: "Merchant UPI ID is not configured correctly" });
+    }
+
+    const upiUri = new URL("upi://pay");
+    upiUri.searchParams.set("pa", merchantUpiId);
+    upiUri.searchParams.set("pn", merchantName);
+    upiUri.searchParams.set("am", amount.toFixed(2));
+    upiUri.searchParams.set("cu", "INR");
+    upiUri.searchParams.set("tn", `Order ${order.order_number}`);
+
+    const qrCodeDataUrl = await QRCode.toDataURL(upiUri.toString(), {
+      errorCorrectionLevel: "M",
+      margin: 2,
+      width: 360
     });
+
+    // Expire older unused QR requests for this order before issuing a fresh one.
+    await db.query(
+      `UPDATE cod_upi_qr_requests
+       SET request_status = 'expired'
+       WHERE order_id = ? AND request_status = 'generated'`,
+      [order.id]
+    );
+
+    // Persist every generated QR so it can be audited even before UTR submission.
+    const [qrInsert] = await db.query(
+      `INSERT INTO cod_upi_qr_requests
+       (order_id, delivery_staff_id, amount, merchant_upi_id,
+        merchant_name, upi_payload, request_status)
+       VALUES (?, ?, ?, ?, ?, ?, 'generated')`,
+      [
+        order.id,
+        req.deliveryStaff.id,
+        amount.toFixed(2),
+        merchantUpiId,
+        merchantName,
+        upiUri.toString()
+      ]
+    );
+
+    return res.json({
+      success: true,
+      qr_request_id: qrInsert.insertId,
+      order_id: order.id,
+      order_number: order.order_number,
+      amount: amount.toFixed(2),
+      currency: "INR",
+      merchant_upi_id: merchantUpiId,
+      qr_code_data_url: qrCodeDataUrl,
+      request_status: "generated",
+      is_demo_upi: merchantUpiId.toLowerCase() === "vibrantdemo@oksbi"
+    });
+  } catch (error) {
+    console.error("Generate COD UPI QR error:", error);
+    return res.status(500).json({ message: "Unable to generate UPI QR" });
+  }
+});
+
+// Submit collection; payment remains pending until admin verification.
+router.post("/orders/:id/collection", requireDelivery, async (req, res) => {
+  const orderId = validId(req.params.id);
+  // Never trust an amount sent by delivery staff; use the locked order total.
+  let amount = null;
+  const method = String(req.body.collection_method || "").toLowerCase();
+  const reference =
+    String(req.body.transaction_reference || "").trim().slice(0, 150) || null;
+  const qrRequestId = req.body.qr_request_id ? validId(req.body.qr_request_id) : null;
+  const note =
+    String(req.body.collection_note || "").trim().slice(0, 2000) || null;
+
+  if (!orderId) {
+    return res.status(400).json({ message: "Invalid order ID" });
   }
 
   if (!["cash", "upi"].includes(method)) {
@@ -516,6 +588,12 @@ router.post("/orders/:id/collection", requireDelivery, async (req, res) => {
   if (method === "upi" && !reference) {
     return res.status(400).json({
       message: "UPI transaction reference is required"
+    });
+  }
+
+  if (method === "upi" && !qrRequestId) {
+    return res.status(400).json({
+      message: "Generate the order UPI QR before submitting its UTR."
     });
   }
 
@@ -549,6 +627,12 @@ router.post("/orders/:id/collection", requireDelivery, async (req, res) => {
       });
     }
 
+    amount = Number(order.total_amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      await connection.rollback();
+      return res.status(400).json({ message: "Order has an invalid payable amount" });
+    }
+
     if (
       order.order_status !== "delivered" ||
       order.shipping_status !== "delivered"
@@ -559,7 +643,7 @@ router.post("/orders/:id/collection", requireDelivery, async (req, res) => {
       });
     }
 
-    if (order.delivery_payment_received !== 1) {
+    if (Number(order.delivery_payment_received) !== 1) {
       await connection.rollback();
       return res.status(409).json({
         message: "Collection cannot be submitted because payment was not confirmed as received"
@@ -580,6 +664,27 @@ router.post("/orders/:id/collection", requireDelivery, async (req, res) => {
       return res.status(400).json({
         message: `Collection amount must match the order total of ₹${expected.toFixed(2)}`
       });
+    }
+
+    if (method === "upi") {
+      const [qrRows] = await connection.query(
+        `SELECT id, amount, request_status
+         FROM cod_upi_qr_requests
+         WHERE id = ? AND order_id = ? AND delivery_staff_id = ?
+         FOR UPDATE`,
+        [qrRequestId, orderId, req.deliveryStaff.id]
+      );
+
+      if (
+        !qrRows.length ||
+        qrRows[0].request_status !== "generated" ||
+        Math.abs(Number(qrRows[0].amount) - expected) > 0.009
+      ) {
+        await connection.rollback();
+        return res.status(409).json({
+          message: "This QR request is invalid, already used, or does not match the order amount. Generate a new QR."
+        });
+      }
     }
 
     const [existing] = await connection.query(
@@ -605,17 +710,30 @@ router.post("/orders/:id/collection", requireDelivery, async (req, res) => {
     const [insert] = await connection.query(
       `INSERT INTO cod_collections
        (order_id, delivery_staff_id, amount, collection_method,
-        transaction_reference, collection_note, collection_status)
-       VALUES (?, ?, ?, ?, ?, ?, 'submitted')`,
+        transaction_reference, collection_note, collection_status,
+        upi_qr_request_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'submitted', ?)`,
       [
         orderId,
         req.deliveryStaff.id,
         amount.toFixed(2),
         method,
         reference,
-        note
+        note,
+        method === "upi" ? qrRequestId : null
       ]
     );
+
+    if (method === "upi") {
+      await connection.query(
+        `UPDATE cod_upi_qr_requests
+         SET request_status = 'submitted',
+             transaction_reference = ?,
+             submitted_at = NOW()
+         WHERE id = ? AND request_status = 'generated'`,
+        [reference, qrRequestId]
+      );
+    }
 
     await connection.commit();
 
@@ -884,7 +1002,7 @@ router.patch("/returns/:id/status", requireDelivery, async (req, res) => {
 });
 
 // Admin: delivery staff account management
-router.get("/admin/staff", requireAdmin, async (req, res) => {
+router.get("/admin/staff", requireAdmin, requireAnyPermission([["delivery_staff", "view"], ["orders", "edit"], ["returns_replacements", "edit"]]), async (req, res) => {
   try {
     const [staff] = await db.query(
       `SELECT id, full_name, email, mobile, username, is_active, created_at
@@ -902,7 +1020,7 @@ router.get("/admin/staff", requireAdmin, async (req, res) => {
   }
 });
 
-router.post("/admin/staff", requireAdmin, async (req, res) => {
+router.post("/admin/staff", requireAdmin, requirePermission("delivery_staff", "create"), async (req, res) => {
   const fullName = String(req.body.full_name || "").trim().slice(0, 150);
   const email = String(req.body.email || "").trim().toLowerCase().slice(0, 255);
   const mobile = String(req.body.mobile || "").trim().slice(0, 20);
@@ -951,7 +1069,7 @@ router.post("/admin/staff", requireAdmin, async (req, res) => {
 });
 
 // Admin updates delivery staff details. Password is optional; blank keeps it unchanged.
-router.patch("/admin/staff/:id", requireAdmin, async (req, res) => {
+router.patch("/admin/staff/:id", requireAdmin, requirePermission("delivery_staff", "edit"), async (req, res) => {
   const staffId = validId(req.params.id);
   const fullName = String(req.body.full_name || "").trim().slice(0, 150);
   const email = String(req.body.email || "").trim().toLowerCase().slice(0, 255);
@@ -1039,7 +1157,7 @@ router.patch("/admin/staff/:id", requireAdmin, async (req, res) => {
   }
 });
 
-router.patch("/admin/staff/:id/status", requireAdmin, async (req, res) => {
+router.patch("/admin/staff/:id/status", requireAdmin, requirePermission("delivery_staff", "edit"), async (req, res) => {
   const staffId = validId(req.params.id);
   const isActive = req.body.is_active;
 
@@ -1073,7 +1191,7 @@ router.patch("/admin/staff/:id/status", requireAdmin, async (req, res) => {
 
 
 // Admin assigns an order to a delivery staff member.
-router.patch("/admin/orders/:id/assign", requireAdmin, async (req, res) => {
+router.patch("/admin/orders/:id/assign", requireAdmin, requirePermission("orders", "edit"), async (req, res) => {
   const orderId = validId(req.params.id);
 
   const staffId =
@@ -1215,7 +1333,7 @@ router.patch("/admin/orders/:id/assign", requireAdmin, async (req, res) => {
 
 
 // Admin: review all COD collections.
-router.get("/admin/collections", requireAdmin, async (req, res) => {
+router.get("/admin/collections", requireAdmin, requirePermission("payments_cod", "view"), async (req, res) => {
   try {
     const status = ["submitted", "verified", "rejected"].includes(req.query.status)
       ? req.query.status
@@ -1224,7 +1342,10 @@ router.get("/admin/collections", requireAdmin, async (req, res) => {
     const params = status ? [status] : [];
 
     const [collections] = await db.query(
-      `SELECT cc.*, o.order_number, o.total_amount, o.payment_status,
+      `SELECT cc.*, qr.merchant_upi_id, qr.merchant_name,
+              qr.request_status AS qr_request_status,
+              qr.created_at AS qr_generated_at,
+              o.order_number, o.total_amount, o.payment_status,
               o.order_status, o.shipping_status, o.shipping_address,
               o.delivery_payment_received, o.delivery_payment_note,
               c.full_name AS customer_name, c.email AS customer_email,
@@ -1233,6 +1354,7 @@ router.get("/admin/collections", requireAdmin, async (req, res) => {
               ds.username AS delivery_staff_username
        FROM cod_collections cc
        INNER JOIN orders o ON o.id = cc.order_id
+       LEFT JOIN cod_upi_qr_requests qr ON qr.id = cc.upi_qr_request_id
        LEFT JOIN customers c ON c.id = o.customer_id
        LEFT JOIN delivery_staff ds ON ds.id = cc.delivery_staff_id
        ${where}
@@ -1372,6 +1494,16 @@ async function reviewCollection(req, res, action) {
       if (collectionUpdate.affectedRows !== 1) {
         throw new Error("Unable to verify COD collection");
       }
+
+      if (item.upi_qr_request_id) {
+        await connection.query(
+          `UPDATE cod_upi_qr_requests
+           SET request_status = 'verified',
+               verified_at = NOW()
+           WHERE id = ? AND request_status = 'submitted'`,
+          [item.upi_qr_request_id]
+        );
+      }
     } else {
       // Reject collection without changing the order payment status.
       const [collectionUpdate] = await connection.query(
@@ -1386,6 +1518,16 @@ async function reviewCollection(req, res, action) {
 
       if (collectionUpdate.affectedRows !== 1) {
         throw new Error("Unable to reject COD collection");
+      }
+
+      if (item.upi_qr_request_id) {
+        await connection.query(
+          `UPDATE cod_upi_qr_requests
+           SET request_status = 'rejected',
+               rejected_at = NOW()
+           WHERE id = ? AND request_status = 'submitted'`,
+          [item.upi_qr_request_id]
+        );
       }
     }
 
@@ -1411,18 +1553,18 @@ async function reviewCollection(req, res, action) {
   }
 }
 
-router.patch("/admin/collections/:id/verify", requireAdmin, (req, res) =>
+router.patch("/admin/collections/:id/verify", requireAdmin, requirePermission("payments_cod", "edit"), (req, res) =>
   reviewCollection(req, res, "verified")
 );
 
-router.patch("/admin/collections/:id/reject", requireAdmin, (req, res) =>
+router.patch("/admin/collections/:id/reject", requireAdmin, requirePermission("payments_cod", "edit"), (req, res) =>
   reviewCollection(req, res, "rejected")
 );
 
 // ================= ADMIN MANUAL REFUNDS =================
 
 // Load the refund record for an order.
-router.get("/admin/orders/:id/refund", requireAdmin, async (req, res) => {
+router.get("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds", "view"), async (req, res) => {
   const orderId = validId(req.params.id);
 
   if (!orderId) {
@@ -1447,7 +1589,7 @@ router.get("/admin/orders/:id/refund", requireAdmin, async (req, res) => {
 });
 
 // Record a full manual refund. The refund remains processing until confirmed.
-router.post("/admin/orders/:id/refund", requireAdmin, async (req, res) => {
+router.post("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds", "create"), async (req, res) => {
   const orderId = validId(req.params.id);
   const method = String(req.body.refund_method || "").toLowerCase();
   const reference =
@@ -1577,7 +1719,7 @@ router.post("/admin/orders/:id/refund", requireAdmin, async (req, res) => {
 
 // Confirm that money has actually been returned, or mark the attempt failed.
 // Allow an admin to retry a refund after a failed payment transfer.
-router.patch("/admin/refunds/:id/retry", requireAdmin, async (req, res) => {
+router.patch("/admin/refunds/:id/retry", requireAdmin, requirePermission("refunds", "edit"), async (req, res) => {
   const refundId = validId(req.params.id);
   const reference = String(req.body.transaction_reference || "").trim().slice(0, 150) || null;
   const note = String(req.body.admin_note || "").trim().slice(0, 2000) || null;
@@ -1612,7 +1754,7 @@ router.patch("/admin/refunds/:id/retry", requireAdmin, async (req, res) => {
   } finally { if (connection) connection.release(); }
 });
 
-router.patch("/admin/refunds/:id/status", requireAdmin, async (req, res) => {
+router.patch("/admin/refunds/:id/status", requireAdmin, requirePermission("refunds", "edit"), async (req, res) => {
   const refundId = validId(req.params.id);
   const status = String(req.body.refund_status || "").toLowerCase();
   const note = String(req.body.admin_note || "").trim().slice(0, 2000) || null;

@@ -64,86 +64,87 @@ export default function Checkout() {
     }
   }
 
-  const selectedAddress = addresses.find((a) => String(a.id) === String(addressId));
-
   return (
-    <div style={{ minHeight: "100vh", background: "#fff7f7", color: "#351b20" }}>
+    <div className="checkout-page">
+      <style>{styles}</style>
       <Navbar />
-      <main style={{ maxWidth: 1050, margin: "0 auto", padding: "36px 18px 70px" }}>
-        <h1 style={{ color: "#9f1020" }}>Checkout</h1>
-        <p style={{ color: "#795c60" }}>Confirm your delivery details and payment preference.</p>
+      <main className="checkout-main">
+        <h1 className="checkout-title">Checkout</h1>
+        <p className="checkout-muted">Confirm your delivery details and payment preference.</p>
 
         {loading ? <p>Loading your saved addresses…</p> : success ? (
-          <section style={{ background: "#fff", border: "1px solid #f0cbd0", borderRadius: 18, padding: 28 }}>
+          <section className="checkout-panel">
             <h2>Order request received</h2>
             <p>Your order number is <strong>{success.order_number}</strong>.</p>
             <p>Items subtotal: <strong>{money(success.subtotal)}</strong></p>
             <p>Delivery charges: <strong>{money(success.shipping_charge)}</strong></p>
             <p>Order total: <strong>{money(success.total_amount)}</strong></p>
             <p>Your order has been placed with the delivery charge calculated from the products in your cart.</p>
-            <button onClick={() => navigate("/account/orders")} style={buttonStyle}>View my orders</button>
-            <Link to="/products" style={{ marginLeft: 16, color: "#a31324" }}>Continue shopping</Link>
+            <div className="checkout-actions">
+              <button onClick={() => navigate("/account/orders")} className="checkout-button">View my orders</button>
+              <Link to="/products" className="checkout-link">Continue shopping</Link>
+            </div>
           </section>
         ) : (
-          <form onSubmit={placeOrder} style={{ display: "grid", gridTemplateColumns: "minmax(0,1.4fr) minmax(280px,.8fr)", gap: 22, alignItems: "start" }}>
-            <section style={panelStyle}>
+          <form onSubmit={placeOrder} className="checkout-grid">
+            <section className="checkout-panel">
               <h2>1. Delivery address</h2>
               {addresses.length ? addresses.map((a) => (
-                <label key={a.id} style={{ display: "flex", gap: 10, padding: 14, border: addressId === String(a.id) ? "2px solid #d5283a" : "1px solid #ead4d7", borderRadius: 12, marginBottom: 10, cursor: "pointer" }}>
+                <label key={a.id} className={`checkout-address${addressId === String(a.id) ? " is-selected" : ""}`}>
                   <input type="radio" name="address" value={a.id} checked={addressId === String(a.id)} onChange={() => setAddressId(String(a.id))} />
                   <span>
                     <strong>{a.full_name} · {a.mobile}</strong><br />
                     {a.address_line1}{a.address_line2 ? `, ${a.address_line2}` : ""}, {a.city}, {a.state} - {a.pincode}
-                    {a.is_default ? <small style={{ display: "block", color: "#13804a" }}>Default address</small> : null}
+                    {a.is_default ? <small className="checkout-default">Default address</small> : null}
                   </span>
                 </label>
               )) : (
                 <p>You haven't saved a delivery address yet. Add one from your account, then return to checkout.</p>
               )}
-              <Link to="/account" style={{ color: "#a31324" }}>Manage delivery addresses</Link>
+              <Link to="/account" className="checkout-link">Manage delivery addresses</Link>
 
-              <h2 style={{ marginTop: 28 }}>2. Payment method</h2>
-              <label style={choiceStyle}>
+              <h2 className="checkout-payment-title">2. Payment method</h2>
+              <label className="checkout-choice">
                 <input type="radio" name="payment" value="cod" checked={paymentMethod === "cod"} onChange={() => setPaymentMethod("cod")} />
-                Cash on Delivery
+                <span>Cash on Delivery</span>
               </label>
-              <label style={choiceStyle}>
+              <label className="checkout-choice">
                 <input type="radio" name="payment" value="razorpay" checked={paymentMethod === "razorpay"} onChange={() => setPaymentMethod("razorpay")} />
-                Online payment (Razorpay) — available after shipping quote
+                <span>Online payment (Razorpay) — available after shipping quote</span>
               </label>
-              <p style={{ color: "#795c60", fontSize: 13 }}>Shipping charges are confirmed manually by our team. Online payment is not collected until the final amount is confirmed.</p>
+              <p className="checkout-note">Shipping charges are confirmed manually by our team. Online payment is not collected until the final amount is confirmed.</p>
             </section>
 
-            <aside style={panelStyle}>
+            <aside className="checkout-panel">
               <h2>Order summary</h2>
               {cart.map((item) => (
-                <div key={item.id} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "10px 0", borderBottom: "1px solid #f0e1e3" }}>
+                <div key={item.id} className="checkout-item">
                   <span>
                     {item.name} × {item.quantity}
-                    <small style={{ display: "block", color: "#795c60", marginTop: 4 }}>
+                    <small className="checkout-item-delivery">
                       Delivery: {money(item.delivery_charge)} × {item.quantity}
                     </small>
                   </span>
                   <strong>{money(item.price * item.quantity)}</strong>
                 </div>
               ))}
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 18 }}>
+              <div className="checkout-row">
                 <span>Subtotal</span><strong>{money(cartTotal)}</strong>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10 }}>
+              <div className="checkout-row">
                 <span>Delivery charges</span><strong>{money(cartDeliveryTotal)}</strong>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, paddingTop: 12, borderTop: "1px solid #f0e1e3", fontSize: 17 }}>
+              <div className="checkout-row checkout-total">
                 <strong>Estimated total</strong><strong>{money(cartTotal + cartDeliveryTotal)}</strong>
               </div>
-              <p style={{ fontSize: 12, color: "#795c60" }}>
+              <p className="checkout-note">
                 Delivery is calculated as each product's delivery charge multiplied by its quantity.
               </p>
-              {error && <p role="alert" style={{ color: "#b42332" }}>{error}</p>}
-              <button disabled={placing || !addresses.length} type="submit" style={{ ...buttonStyle, width: "100%", opacity: placing || !addresses.length ? .6 : 1 }}>
+              {error && <p role="alert" className="checkout-error">{error}</p>}
+              <button disabled={placing || !addresses.length} type="submit" className="checkout-button checkout-submit">
                 {placing ? "Placing order…" : "Place order"}
               </button>
-              <Link to="/cart" style={{ display: "block", marginTop: 14, color: "#a31324" }}>Back to cart</Link>
+              <Link to="/cart" className="checkout-link checkout-back">Back to cart</Link>
             </aside>
           </form>
         )}
@@ -152,6 +153,41 @@ export default function Checkout() {
   );
 }
 
-const panelStyle = { background: "#fff", border: "1px solid #f0cbd0", borderRadius: 18, padding: 22, boxShadow: "0 12px 30px rgba(110,20,30,.05)" };
-const choiceStyle = { display: "flex", gap: 10, alignItems: "center", padding: 12, border: "1px solid #ead4d7", borderRadius: 10, margin: "8px 0" };
-const buttonStyle = { background: "#c91f32", color: "#fff", border: 0, borderRadius: 10, padding: "12px 18px", fontWeight: 700, cursor: "pointer" };
+const styles = `
+.checkout-page { min-height: 100vh; background: #ffffff; color: #351b20; }
+.checkout-main { box-sizing: border-box; width: 100%; max-width: 1050px; margin: 0 auto; padding: 36px 18px 70px; }
+.checkout-title { color: #9f1020; }
+.checkout-muted { color: #795c60; }
+.checkout-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, .8fr); gap: 22px; align-items: start; }
+.checkout-panel { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; background: #fff; border: 1px solid #f0cbd0; border-radius: 18px; padding: 22px; box-shadow: 0 12px 30px rgba(110,20,30,.05); }
+.checkout-address, .checkout-choice { display: flex; gap: 10px; border: 1px solid #ead4d7; cursor: pointer; }
+.checkout-address { padding: 14px; border-width: 2px; border-radius: 12px; margin-bottom: 10px; }
+.checkout-address.is-selected { border-color: #d5283a; }
+.checkout-choice { align-items: center; padding: 12px; border-radius: 10px; margin: 8px 0; }
+.checkout-address input, .checkout-choice input { flex-shrink: 0; }
+.checkout-address span, .checkout-choice span { min-width: 0; }
+.checkout-default { display: block; color: #13804a; }
+.checkout-payment-title { margin-top: 28px; }
+.checkout-note { color: #795c60; font-size: 13px; }
+.checkout-item { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0e1e3; }
+.checkout-item > span { min-width: 0; }
+.checkout-item > strong, .checkout-row > strong:last-child { white-space: nowrap; }
+.checkout-item-delivery { display: block; color: #795c60; margin-top: 4px; }
+.checkout-row { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.checkout-total { margin-top: 12px; padding-top: 12px; border-top: 1px solid #f0e1e3; font-size: 17px; }
+.checkout-error { color: #b42332; }
+.checkout-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.checkout-button { background: #c91f32; color: #fff; border: 0; border-radius: 10px; padding: 12px 18px; font-weight: 700; cursor: pointer; }
+.checkout-button:disabled { opacity: .6; cursor: not-allowed; }
+.checkout-submit { width: 100%; }
+.checkout-link { color: #a31324; }
+.checkout-back { display: block; margin-top: 14px; }
+
+@media (max-width: 760px) {
+  .checkout-main { padding: 24px 14px 48px; }
+  .checkout-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .checkout-panel { padding: 16px; border-radius: 14px; }
+  .checkout-actions { flex-direction: column; align-items: stretch; text-align: center; }
+  .checkout-button { min-height: 48px; }
+}
+`;

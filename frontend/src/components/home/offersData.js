@@ -8,7 +8,7 @@
 export const offers = [
   { id: 1, tag: "Printer offer", title: "Your printer deal here", text: "Describe the discount and any conditions.", search: "printer", endsAt: "", sample: true },
   { id: 2, tag: "Toner offer", title: "Your toner deal here", text: "For example, a combo or multi-buy price.", search: "toner", endsAt: "", sample: true },
-  { id: 3, tag: "Ink offer", title: "Your ink deal here", text: "For example, a seasonal price.", search: "ink", endsAt: "", sample: true },
+  // { id: 3, tag: "Ink offer", title: "Your ink deal here", text: "For example, a seasonal price.", search: "ink", endsAt: "", sample: true },
 ];
 
 // Products priced at or below this appear under "Budget picks"

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Package, MapPin, CreditCard, Truck, Clock, XCircle, RefreshCw, Check, ClipboardList, PackageCheck, Home } from "lucide-react";
+import { ArrowLeft, Package, MapPin, CreditCard, Truck, Clock, XCircle, RefreshCw, Check, ClipboardList, PackageCheck, Home, Receipt } from "lucide-react";
 import Navbar from "../components/Navbar";
 import { customerApiRequest } from "../services/customerApi";
+import { printInvoice } from "../utils/invoiceDocument";
 
 /* ---------- UI styles only (red & white theme) ---------- */
 const css = `
@@ -10,13 +11,13 @@ const css = `
   --a1: #c91f32;
   --a2: #9f1020;
   --a3: #7a0b14;
-  --soft: #fdecee;
+  --soft: #ffffff;
   --line: #f0cbd0;
   --ink: #351b20;
   --muted: #795c60;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   min-height: 100vh;
-  background: #fff7f7;
+  background: #ffffff;
   color: var(--ink);
   font-family: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -413,7 +414,7 @@ select.od-input:disabled { opacity: .5; }
   margin-top: 18px;
   border-radius: 18px;
   border: 1px solid var(--line);
-  background: linear-gradient(90deg, #fff 0%, #fdecee 50%, #fff 100%);
+  background: linear-gradient(90deg, #fff 0%, #ffffff 50%, #fff 100%);
   background-size: 200% 100%;
   animation: od-shimmer 1.4s linear infinite;
 }
@@ -644,6 +645,24 @@ export default function CustomerOrderDetail() {
     }
   }
 
+  async function downloadTaxInvoice() {
+    setError(""); setMessage("");
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setError("Allow pop-ups to print or save the invoice.");
+      return;
+    }
+    printWindow.document.write("<p style='font-family:Arial;padding:24px'>Loading invoice…</p>");
+    try {
+      const data = await customerApiRequest(`/orders/${id}/invoice`);
+      printInvoice(data.invoice, printWindow);
+      setMessage(`Invoice ${data.invoice.invoice_number} opened for printing or saving as PDF.`);
+    } catch (e) {
+      printWindow.close();
+      setError(e.message || "Invoice is not available yet.");
+    }
+  }
+
   return (
     <div className="od">
       <style>{css}</style>
@@ -664,6 +683,11 @@ export default function CustomerOrderDetail() {
             </div>
             <div className="od-hero-actions">
               {order && <span className={`od-pill ${order.order_status === "delivered" ? "good" : ""}`}>{humanize(order.order_status)}</span>}
+              {order && ["confirmed", "processing", "packing", "ready_to_ship", "shipped", "delivered"].includes(order.order_status) && (
+                <button onClick={downloadTaxInvoice} className="od-refresh" type="button">
+                  <Receipt size={16} /> Tax Invoice
+                </button>
+              )}
               <button onClick={() => loadOrder(true)} disabled={refreshing || loading} className="od-refresh">
                 <RefreshCw size={16} /> {refreshing ? "Refreshing..." : "Refresh"}
               </button>

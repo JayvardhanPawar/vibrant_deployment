@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../services/api";
 import Navbar from "../components/Navbar";
+import useAdminPermissions from "../hooks/useAdminPermissions";
 
 const money = value =>
   `₹${Number(value || 0).toLocaleString("en-IN", {
@@ -174,6 +175,8 @@ function DetailGroup({ title, rows }) {
 }
 
 export default function AdminCODCollections() {
+  const { can } = useAdminPermissions();
+  const canEditCollections = can("payments_cod", "edit");
   const [collections, setCollections] = useState([]);
   const [status, setStatus] = useState("all");
   const [search, setSearch] = useState("");
@@ -488,7 +491,7 @@ export default function AdminCODCollections() {
                         )}
 
                         <div className="cod-footer">
-                          {item.collection_status === "submitted" && (
+                          {item.collection_status === "submitted" && canEditCollections && (
                             <div className="cod-actions">
                               <button
                                 type="button"

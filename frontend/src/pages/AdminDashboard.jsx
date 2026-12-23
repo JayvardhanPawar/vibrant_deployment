@@ -4,10 +4,11 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Plus, Trash2, LogOut, Package, ImagePlus, Pencil,
   Eye, EyeOff, X, Search, ChevronLeft, ChevronRight,
-  AlertTriangle, ArrowLeft, FileJson, Upload, CheckCircle2, AlertCircle, XCircle,
-  Download, FileText
+  AlertTriangle, ArrowLeft, FileJson, Upload, CheckCircle2, XCircle,
+  Download
 } from "lucide-react";
 import Navbar from "../components/Navbar";
+import useAdminPermissions from "../hooks/useAdminPermissions";
 
 /* ---------- UI styles only (red & white theme, scoped to .adm) ---------- */
 const css = `
@@ -15,7 +16,7 @@ const css = `
   --a1: #e11d2e;
   --a2: #b3121f;
   --a3: #7a0b14;
-  --soft: #fdecee;
+  --soft: #ffffff;
   --line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;
@@ -452,6 +453,9 @@ const initialForm = {
   paper_format: "",
   function_type: "",
   sku: "",
+  hsn_code: "",
+  gst_rate: "",
+  price_includes_gst: "1",
   mrp: "",
   price: "",
   delivery_charge: "0",
@@ -467,7 +471,7 @@ const initialForm = {
   is_best_offer: "0"
 };
 
-const KNOWN_BRANDS = ["Canon", "HP", "Epson", "Brother", "Ricoh", "Xerox", "Pantum"];
+const KNOWN_BRANDS = ["CWC","Canon", "HP", "Epson", "Brother", "Ricoh", "Xerox", "Pantum"];
 
 function getSpecValue(product, label) {
   const sections = product.specifications?.sections || [];
@@ -542,7 +546,7 @@ const PRODUCT_JSON_TEMPLATE = {
           ]
         }
       ],
-      image: "hp-m430f.jpg"
+      images: []
     }
   ]
 };
@@ -553,7 +557,7 @@ const importResultCss = `
 .irm-icon { display: grid; place-items: center; width: 76px; height: 76px; margin: 0 auto 16px; border-radius: 50%; }
 .irm-icon.ok { background: #effaf3; color: #14753f; }
 .irm-icon.warn { background: #fff8e8; color: #8a5b00; }
-.irm-icon.bad { background: #fdecee; color: #b3121f; }
+.irm-icon.bad { background: #ffffff; color: #b3121f; }
 .irm-box h3 { margin: 0 0 6px; color: #3b1f23; font-size: 22px; }
 .irm-box p { margin: 0; color: #7c5b5f; line-height: 1.5; }
 .irm-fails { max-height: 180px; overflow-y: auto; margin: 18px 0 0; padding: 0; list-style: none; text-align: left; }
@@ -626,6 +630,9 @@ function normaliseImportProduct(product) {
     brand: String(product.brand || "").trim(),
     model: String(product.model || "").trim(),
     sku: String(product.sku || "").trim(),
+    hsn_code: String(pricing.hsn_code ?? product.hsn_code ?? "").trim(),
+    gst_rate: pricing.gst_rate ?? product.gst_rate ?? "",
+    price_includes_gst: String(pricing.price_includes_gst ?? product.price_includes_gst ?? 1),
     is_new_arrival: String(homepage.is_new_arrival ?? product.is_new_arrival ?? 0),
     is_best_offer: String(homepage.is_best_offer ?? product.is_best_offer ?? 0),
     technology: String(classification.technology || product.technology || ""),
@@ -645,11 +652,17 @@ function normaliseImportProduct(product) {
     specifications: Array.isArray(product.specifications)
       ? product.specifications
       : (product.specifications?.sections || []),
-    image: String(product.image || "")
+    images: Array.isArray(product.images)
+      ? product.images.map((item) => String(item || "").trim()).filter(Boolean)
+      : (product.image ? [String(product.image).trim()] : [])
   };
 }
 
 export default function AdminDashboard() {
+  const { can } = useAdminPermissions();
+  const canCreateProduct = can("products", "create");
+  const canEditProduct = can("products", "edit");
+  const canDeleteProduct = can("products", "delete");
   const navigate = useNavigate();
   const location = useLocation();
   const isAddPage = location.pathname === "/admin/products/add";
@@ -658,8 +671,9 @@ export default function AdminDashboard() {
   const [form, setForm] = useState(initialForm);
   const [specSections, setSpecSections] = useState([{ title: "General", fields: [{ label: "", type: "text", value: "" }] }]);
   const [editingId, setEditingId] = useState(null);
-  const [image, setImage] = useState(null);
-  const [preview, setPreview] = useState("");
+  const [images, setImages] = useState([]);
+  const [previews, setPreviews] = useState([]);
+  const [existingGallery, setExistingGallery] = useState([]);
   const [loading, setLoading] = useState(false);
   const [listLoading, setListLoading] = useState(true);
   const [busyProductId, setBusyProductId] = useState(null);
@@ -699,10 +713,10 @@ export default function AdminDashboard() {
 
 
   useEffect(() => {
-    return () => {
-      if (preview.startsWith("blob:")) URL.revokeObjectURL(preview);
-    };
-  }, [preview]);
+    return () => previews.forEach((url) => {
+      if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+    });
+  }, [previews]);
 
   function handleChange(e) {
     const { name, value } = e.target;
@@ -755,23 +769,29 @@ export default function AdminDashboard() {
     }));
   }
 
-  function handleImage(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function handleImages(e) {
+    const files = Array.from(e.target.files || []);
+    if (files.length + existingGallery.length > 4) {
+      setError(`This product can have only 4 images. ${Math.max(0, 4 - existingGallery.length)} slot(s) remain.`);
 
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      setError("Only JPG, PNG and WebP images are allowed.");
       e.target.value = "";
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setError("Image must be smaller than 2 MB.");
-      e.target.value = "";
-      return;
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    for (const file of files) {
+      if (!allowed.includes(file.type)) {
+        setError("Only JPG, PNG and WebP images are allowed.");
+        e.target.value = "";
+        return;
+      }
+      if (file.size > 2 * 1024 * 1024) {
+        setError("Each image must be smaller than 2 MB.");
+        e.target.value = "";
+        return;
+      }
     }
-
-    setImage(file);
-    setPreview(URL.createObjectURL(file));
+    setImages(files);
+    setPreviews(files.map((file) => URL.createObjectURL(file)));
     setError("");
   }
 
@@ -779,10 +799,11 @@ export default function AdminDashboard() {
     setEditingId(null);
     setForm(initialForm);
     setSpecSections([{ title: "General", fields: [{ label: "", type: "text", value: "" }] }]);
-    setImage(null);
-    setPreview("");
+    setImages([]);
+    setPreviews([]);
+    setExistingGallery([]);
     setAddMode("manual");
-    const imageInput = document.getElementById("product-image");
+    const imageInput = document.getElementById("product-images");
     if (imageInput) imageInput.value = "";
   }
 
@@ -800,6 +821,9 @@ export default function AdminDashboard() {
       paper_format: getSpecValue(product, "Paper Format") || "",
       function_type: getSpecValue(product, "Function") || "",
       sku: product.sku || "",
+      hsn_code: product.hsn_code || "",
+      gst_rate: product.gst_rate ?? "",
+      price_includes_gst: String(product.price_includes_gst ?? 1),
       mrp: product.mrp ?? "",
       price: product.price ?? "",
       delivery_charge: product.delivery_charge ?? "0",
@@ -819,8 +843,12 @@ export default function AdminDashboard() {
       is_best_offer: Number(product.is_best_offer) ? "1" : "0"
     });
     setSpecSections(readSpecificationSections(product.specifications));
-    setImage(null);
-    setPreview(`${API_URL}/admin/products/${product.id}/image`);
+    setImages([]);
+    setPreviews([]);
+    setExistingGallery([]);
+    apiRequest(`/admin/products/${product.id}/images`)
+      .then((data) => setExistingGallery(data.images || []))
+      .catch(() => setExistingGallery([]));
     setError("");
     setSuccess("");
     document.getElementById("product-form")?.scrollIntoView({
@@ -832,15 +860,22 @@ export default function AdminDashboard() {
   async function handleSubmit(e) {
     e.preventDefault();
 
-    if (!editingId && !image) {
-      setError("Please select a product image.");
-      return;
-    }
-
     const price = Number(form.price);
     const mrp = form.mrp === "" ? null : Number(form.mrp);
     const delivery = Number(form.delivery_charge);
+    const gstRate = form.gst_rate === "" ? null : Number(form.gst_rate);
     const stock = Number(form.stock_quantity);
+
+    // Manual creation requires 1-4 images. Editing may add images later,
+    // and JSON bulk import has its own image-optional flow.
+    if (!editingId && images.length < 1) {
+      setError("Please upload at least one product image.");
+      return;
+    }
+    if (images.length + (editingId ? existingGallery.length : 0) > 4) {
+      setError("A product can have a maximum of 4 images.");
+      return;
+    }
 
     if (!Number.isFinite(price) || price <= 0) {
       setError("Enter a valid selling price.");
@@ -856,6 +891,10 @@ export default function AdminDashboard() {
     }
     if (!Number.isFinite(delivery) || delivery < 0) {
       setError("Enter a valid delivery charge.");
+      return;
+    }
+    if (gstRate !== null && (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 28)) {
+      setError("GST rate must be between 0 and 40.");
       return;
     }
     if (!Number.isInteger(stock) || stock < 0) {
@@ -931,15 +970,26 @@ export default function AdminDashboard() {
       formData.set("brand", selectedBrand);
       formData.set("delivery_charge", String(delivery));
       formData.set("specifications", JSON.stringify(cleanedSpecifications));
-      if (image) formData.append("image", image);
-
-      await apiRequest(
-        editingId ? `/products/${editingId}` : "/products",
-        {
-          method: editingId ? "PUT" : "POST",
+      if (editingId) {
+        await apiRequest(`/products/${editingId}`, {
+          method: "PUT",
           body: formData
+        });
+        if (images.length) {
+          const imageFormData = new FormData();
+          images.forEach((file) => imageFormData.append("images", file));
+          await apiRequest(`/products/${editingId}/images`, {
+            method: "POST",
+            body: imageFormData
+          });
         }
-      );
+      } else {
+        images.forEach((file) => formData.append("images", file));
+        await apiRequest("/products", {
+          method: "POST",
+          body: formData
+        });
+      }
 
       setSuccess(editingId ? "Product updated successfully!" : "Product added successfully!");
       resetForm();
@@ -952,7 +1002,9 @@ export default function AdminDashboard() {
   }
 
   async function togglePublish(product) {
-    const nextStatus = product.is_published ? 0 : 1;
+    // API/database drivers may return this flag as 0/1 or "0"/"1".
+    const currentlyPublished = Number(product.is_published) === 1;
+    const nextStatus = currentlyPublished ? 0 : 1;
     const action = nextStatus ? "publish" : "unpublish";
 
     if (!window.confirm(`Are you sure you want to ${action} "${product.name}"?`)) {
@@ -963,14 +1015,31 @@ export default function AdminDashboard() {
       setBusyProductId(product.id);
       setError("");
       setSuccess("");
+
       await apiRequest(`/products/${product.id}/publish`, {
         method: "PATCH",
         body: JSON.stringify({ is_published: nextStatus })
       });
-      setSuccess(nextStatus ? "Product published successfully." : "Product unpublished successfully.");
+
+      setSuccess(nextStatus
+        ? "Product published successfully."
+        : "Product unpublished successfully.");
       await loadProducts();
     } catch (err) {
-      setError(err.message);
+      const missingFields = Array.isArray(err?.data?.missingFields)
+        ? err.data.missingFields
+        : [];
+
+      // The server returns the exact fields that block publication.
+      const detail = missingFields.length
+        ? `${err.message}\nMissing or incomplete: ${missingFields.join(", ")}. Open Edit for this product, complete these fields, save, and try again.`
+        : err.message || "Unable to update product visibility.";
+
+      setError(detail);
+      console.error(`Unable to ${action} product ${product.id}:`, {
+        status: err?.status,
+        response: err?.data
+      });
     } finally {
       setBusyProductId(null);
     }
@@ -1034,6 +1103,7 @@ export default function AdminDashboard() {
       }
       const p = normaliseImportProduct(raw);
       const rowErrors = [];
+      if (p.images.length > 4) rowErrors.push("maximum 4 images are allowed");
       if (!p.name) rowErrors.push("name is required");
       if (!p.category) rowErrors.push("category is required");
       if (!p.brand) rowErrors.push("brand is required");
@@ -1044,7 +1114,6 @@ export default function AdminDashboard() {
         s && String(s.title || "").trim() &&
         Array.isArray(s.fields) && s.fields.some((f) => String(f.label || "").trim() && String(f.value ?? "").trim())
       )) rowErrors.push("at least one specification section with a label and value is required");
-      if (!p.image) rowErrors.push("image filename is required");
       if (p.sku) {
         const sku = p.sku.toLowerCase();
         if (knownSkus.has(sku)) rowErrors.push(`SKU "${p.sku}" already exists`);
@@ -1106,9 +1175,12 @@ export default function AdminDashboard() {
       return;
     }
     const imageMap = new Map(jsonImages.map((file) => [file.name.toLowerCase(), file]));
-    const missingImages = jsonProducts.filter((p) => !imageMap.has(p.image.toLowerCase()));
+    const missingImages = jsonProducts.flatMap((p) =>
+      p.images.filter((filename) => !imageMap.has(filename.toLowerCase()))
+        .map((filename) => `${p.name}: image file "${filename}" was not selected.`)
+    );
     if (missingImages.length) {
-      setJsonErrors(missingImages.map((p) => `${p.name}: image file "${p.image}" was not selected.`));
+      setJsonErrors(missingImages);
       return;
     }
 
@@ -1126,6 +1198,9 @@ export default function AdminDashboard() {
           brand: p.brand,
           model: p.model,
           sku: p.sku,
+          hsn_code: p.hsn_code || "",
+          gst_rate: p.gst_rate === "" || p.gst_rate == null ? "" : String(p.gst_rate),
+          price_includes_gst: p.price_includes_gst || "1",
           mrp: p.mrp === "" ? "" : String(p.mrp),
           price: String(p.price),
           delivery_charge: String(p.delivery_charge),
@@ -1166,7 +1241,12 @@ export default function AdminDashboard() {
           });
         }
         formData.set("specifications", JSON.stringify(sections));
-        formData.append("image", imageMap.get(p.image.toLowerCase()));
+        // Bulk JSON import is allowed to create drafts without images.
+        formData.set("import_mode", "json_bulk");
+        p.images.forEach((filename) => {
+          const file = imageMap.get(filename.toLowerCase());
+          if (file) formData.append("images", file);
+        });
 
         await apiRequest("/products", { method: "POST", body: formData });
         results.push({ name: p.name, sku: p.sku, status: "Imported", message: "Product saved successfully." });
@@ -1269,11 +1349,11 @@ export default function AdminDashboard() {
               <button type="button" className="adm-btn adm-btn-light" onClick={() => navigate("/admin/products")}>
                 <ArrowLeft size={17} /> All products
               </button>
-            ) : (
+            ) : canCreateProduct ? (
               <button type="button" className="adm-btn adm-btn-light" onClick={() => navigate("/admin/products/add")}>
                 <Plus size={17} /> Add product
               </button>
-            )}
+            ) : null}
             <button className="adm-btn adm-btn-ghost" onClick={logout}>
               <LogOut size={17} /> Logout
             </button>
@@ -1303,13 +1383,17 @@ export default function AdminDashboard() {
         {!isAddPage && error && <p className="adm-alert error">{error}</p>}
         {!isAddPage && success && <p className="adm-alert success">{success}</p>}
 
-        {isAddPage && (
+        {isAddPage && !(editingId ? canEditProduct : canCreateProduct) && (
+          <div className="adm-alert error">You do not have permission to {editingId ? "edit" : "create"} products.</div>
+        )}
+
+        {isAddPage && (editingId ? canEditProduct : canCreateProduct) && (
           <section id="product-form">
             <div className="adm-pagehead">
               {editingId ? <Pencil size={22} /> : <Plus size={22} />}
               <div>
                 <h2>{editingId ? "Edit Product" : "Add New Product"}</h2>
-                <p>Fill in the sections below, add an image, then save.</p>
+                <p>Fill in the product details. Images are optional while saving a Draft; add at least one before publishing.</p>
               </div>
             </div>
 
@@ -1488,9 +1572,27 @@ export default function AdminDashboard() {
                       <input type="number" name="delivery_charge" min="0" step="0.01"
                         value={form.delivery_charge} onChange={handleChange} required />
                     </div>
+                    <div className="fld">
+                      <label>HSN Code</label>
+                      <input name="hsn_code" value={form.hsn_code} onChange={handleChange}
+                        placeholder="Enter accountant-verified HSN" />
+                    </div>
+                    <div className="fld">
+                      <label>GST Rate (%)</label>
+                      <input type="number" name="gst_rate" min="0" max="40" step="0.01"
+                        value={form.gst_rate} onChange={handleChange} placeholder="Accountant-verified rate" />
+                    </div>
+                    <div className="fld">
+                      <label>Product Price Includes GST?</label>
+                      <select name="price_includes_gst" value={form.price_includes_gst} onChange={handleChange}>
+                        <option value="1">Yes — inclusive</option>
+                        <option value="0">No — exclusive</option>
+                      </select>
+                    </div>
                   </div>
                   <p className="adm-hint">
-                    Delivery charge is multiplied by the ordered quantity.
+                    Enter HSN and GST rate only after accounting verification. Product selling prices are GST-inclusive by default.
+                    Delivery charge is multiplied by the ordered quantity; its tax treatment is configured separately.
                   </p>
                 </div>
 
@@ -1644,34 +1746,53 @@ export default function AdminDashboard() {
                 <div className="adm-sec">
                   <div className="adm-sec-head">
                     <div>
-                      <h3>Product Image</h3>
-                      <p className="adm-sec-sub">JPG, PNG or WebP · max 2 MB</p>
+                      <h3>Product Images</h3>
+                      <p className="adm-sec-sub">Manual creation: 1 to 4 images · JPG, PNG or WebP · max 2 MB each</p>
                     </div>
                   </div>
-                  <label htmlFor="product-image" className="upload-box">
-                    {preview ? (
-                      <img src={preview} alt="Product preview" />
-                    ) : (
-                      <>
-                        <span className="up-icon"><ImagePlus size={30} /></span>
-                        <span>Click to upload image</span>
-                        <small>JPG, PNG or WebP · Maximum 2 MB</small>
-                      </>
-                    )}
+                  <label htmlFor="product-images" className="adm-file-drop">
+                    <ImagePlus size={28} />
+                    <span>
+                      <strong>{editingId ? "Add gallery images" : "Select product images"}</strong>
+                      <small>{images.length ? `${images.length} image(s) selected` : (editingId ? "Add images now or later · at least 1 required to publish" : "Required: select 1 to 4 images")}</small>
+                    </span>
                   </label>
-                  <input id="product-image" type="file"
+                  <input
+                    id="product-images"
+                    type="file"
                     accept="image/jpeg,image/png,image/webp"
-                    onChange={handleImage} hidden />
-                  {preview && (
-                    <label htmlFor="product-image" className="adm-btn adm-btn-sm adm-replace">
-                      <ImagePlus size={15} /> Change image
-                    </label>
+                    multiple
+                    onChange={handleImages}
+                    hidden
+                  />
+                  {editingId && existingGallery.length > 0 && (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 12 }}>
+                      {existingGallery.map((item) => (
+                        <div key={item.id} style={{ border: "1px solid #ddd", borderRadius: 10, padding: 6 }}>
+                          <img
+                            src={`${API_URL}/admin/products/${editingId}/images/${item.id}`}
+                            alt={`Existing product image ${item.display_order}`}
+                            style={{ width: "100%", height: 110, objectFit: "contain" }}
+                          />
+                          <small>{item.display_order === 1 ? "Existing main image" : `Existing image ${item.display_order}`}</small>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                  {editingId && (
-                    <p className="adm-hint">
-                      Leave the image unchanged to keep the existing product image. Select a new image to replace it.
-                    </p>
+                  {previews.length > 0 && (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10, marginTop: 12 }}>
+                      {previews.map((src, index) => (
+                        <div key={`${src}-${index}`} style={{ border: "1px solid #ddd", borderRadius: 10, padding: 6 }}>
+                          <img src={src} alt={`Selected product ${index + 1}`} style={{ width: "100%", height: 110, objectFit: "contain" }} />
+                          <small>{index === 0 ? "Main image" : `Image ${index + 1}`}</small>
+                        </div>
+                      ))}
+                    </div>
                   )}
+                  <p className="adm-hint">
+                    Save without images if needed. Add at least one image before publishing.
+                    {editingId ? " New images are added to the existing gallery; existing images are retained." : ""}
+                  </p>
                 </div>
 
                 <div className="adm-save">
@@ -1733,12 +1854,12 @@ export default function AdminDashboard() {
                     <div className="adm-sec-head">
                       <div>
                         <h3>Product Images</h3>
-                        <p className="adm-sec-sub">Select all image files referenced by the JSON "image" property. The filename must match exactly (case-insensitive).</p>
+                        <p className="adm-sec-sub">Images are optional. If JSON contains an "images" array, select matching filenames here. Up to 4 images per product.</p>
                       </div>
                     </div>
                     <label className="adm-file-drop">
                       <ImagePlus size={28} />
-                      <span><strong>Select product images</strong><small>{jsonImages.length ? `${jsonImages.length} image file(s) selected` : "Choose multiple JPG, PNG or WebP files"}</small></span>
+                      <span><strong>Select product images</strong><small>{jsonImages.length ? `${jsonImages.length} image file(s) selected` : "Choose multiple JPG, PNG or WebP files (optional)"}</small></span>
                       <input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={handleJsonImages} hidden />
                     </label>
                     {jsonImages.length > 0 && <p className="adm-hint">{jsonImages.map((f) => f.name).join(" · ")}</p>}
@@ -1860,9 +1981,9 @@ export default function AdminDashboard() {
               <div className="adm-empty">
                 No products added yet.
                 <div>
-                  <button type="button" className="adm-btn adm-btn-primary" onClick={() => navigate("/admin/products/add")}>
+                  {canCreateProduct && <button type="button" className="adm-btn adm-btn-primary" onClick={() => navigate("/admin/products/add")}>
                     <Plus size={17} /> Add your first product
-                  </button>
+                  </button>}
                 </div>
               </div>
             ) : filteredProducts.length === 0 ? (
@@ -1911,6 +2032,8 @@ export default function AdminDashboard() {
                             {product.brand && <span className="adm-chip">{product.brand}</span>}
                             {product.model && <span className="adm-chip">Model: {product.model}</span>}
                             {product.sku && <span className="adm-chip">SKU: {product.sku}</span>}
+                            {product.hsn_code && <span className="adm-chip">HSN: {product.hsn_code}</span>}
+                            {product.gst_rate !== null && product.gst_rate !== undefined && <span className="adm-chip">GST: {product.gst_rate}%</span>}
                             <span className={`adm-chip ${stock <= 0 ? "out" : stock <= 5 ? "low" : ""}`}>
                               {stock <= 0 ? "Out of stock" : `Stock: ${stock}`}
                             </span>
@@ -1925,23 +2048,23 @@ export default function AdminDashboard() {
                         </div>
 
                         <div className="adm-actions">
-                          <button type="button" className="adm-btn adm-btn-sm"
+                          {canEditProduct && <button type="button" className="adm-btn adm-btn-sm"
                             onClick={() => editProduct(product)} disabled={busyProductId === product.id}>
                             <Pencil size={15} /> Edit
-                          </button>
+                          </button>}
 
-                          <button type="button" className="adm-btn adm-btn-sm"
+                          {canEditProduct && <button type="button" className="adm-btn adm-btn-sm"
                             onClick={() => togglePublish(product)} disabled={busyProductId === product.id}>
                             {isPublished
                               ? <><EyeOff size={15} /> Unpublish</>
                               : <><Eye size={15} /> Publish</>}
-                          </button>
+                          </button>}
 
-                          <button type="button" className="adm-btn adm-btn-sm adm-btn-danger"
+                          {canDeleteProduct && <button type="button" className="adm-btn adm-btn-sm adm-btn-danger"
                             onClick={() => deleteProduct(product)} disabled={busyProductId === product.id}
                             title="Delete product" aria-label="Delete product">
                             <Trash2 size={16} />
-                          </button>
+                          </button>}
                         </div>
                       </article>
                     );

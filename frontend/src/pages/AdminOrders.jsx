@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../services/api";
 import Navbar from "../components/Navbar";
+import useAdminPermissions from "../hooks/useAdminPermissions";
 
 const money = value =>
   `₹${Number(value || 0).toLocaleString("en-IN", {
@@ -173,6 +174,8 @@ function DetailGroup({ title, rows }) {
 }
 
 export default function AdminOrders() {
+  const { can } = useAdminPermissions();
+  const canEditOrders = can("orders", "edit");
   const [orders, setOrders] = useState([]);
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -383,7 +386,7 @@ export default function AdminOrders() {
                       <span className="cod-cell cod-method cod-hide-md">{o.payment_method || "—"}</span>
                       <span className="cod-amount">{money(o.total_amount)}</span>
                       <span className="cod-state" onClick={e => e.stopPropagation()}>
-                        <select
+                        {canEditOrders ? <select
                           className="cod-select"
                           aria-label={`Status of order ${o.order_number}`}
                           value={o.order_status}
@@ -395,7 +398,7 @@ export default function AdminOrders() {
                               {isBusy && s === o.order_status ? "Updating…" : label(s)}
                             </option>
                           ))}
-                        </select>
+                        </select> : <span>{label(o.order_status)}</span>}
                       </span>
                       <button
                         type="button"
@@ -448,7 +451,7 @@ export default function AdminOrders() {
 
                         <div className="cod-footer">
                           <Link className="cod-link" to={`/admin/orders/${o.id}`}>
-                            View / Assign Delivery →
+                            {canEditOrders ? "View / Manage Order →" : "View Order Details →"}
                           </Link>
                         </div>
                       </div>

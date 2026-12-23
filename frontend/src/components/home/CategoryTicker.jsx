@@ -1,12 +1,10 @@
 const items = [
   "Laser printers",
-  "Inkjet printers",
   "Multifunction printers",
-  "Ink cartridges",
   "Toner cartridges",
   "Drum units",
   "Printer parts",
-  "Labels & ribbons",
+
 ];
 
 const css = `

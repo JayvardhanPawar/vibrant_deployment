@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Link,
   useLocation,
@@ -43,7 +43,7 @@ const css = `
   --red-1: #e11d2e;
   --red-2: #b3121f;
   --red-3: #7a0b14;
-  --red-soft: #fdecee;
+  --red-soft: #ffffff;
   --red-line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;
@@ -413,6 +413,8 @@ const css = `
   top: 100%;
   left: -12px;
   min-width: 232px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
   padding: 9px;
   display: flex;
   flex-direction: column;
@@ -607,6 +609,15 @@ const css = `
 .navbar-admin .navbar-nav-links > a { flex-direction: row; gap: 7px; }
 .mobile-menu > a.active { color: var(--red-1); }
 
+/* Keep the expanded desktop navigation usable on medium-width laptops. */
+@media (min-width: 1151px) and (max-width: 1320px) {
+  .navbar-main { gap: 14px; padding-left: 2.5%; padding-right: 2.5%; }
+  .navbar-search { max-width: 340px; }
+  .navbar-actions { gap: 12px; }
+  .navbar-nav-links { gap: 18px; overflow-x: auto; scrollbar-width: none; }
+  .navbar-nav-links::-webkit-scrollbar { display: none; }
+}
+
 /* ---------- TABLET: actions move into the menu ---------- */
 @media (max-width: 1150px) {
   .navbar-main { gap: 16px; padding: 0 3%; }
@@ -691,17 +702,17 @@ const css = `
 `;
 
 const ADMIN_LINKS = [
-  { to: "/admin/dashboard", label: "Overview", icon: ChartColumn, exact: true },
-  { to: "/admin/products/add", label: "Add Product", icon: PlusCircle, exact: true },
-  { to: "/admin/products", label: "View All Products", icon: Package, exact: true },
-  { to: "/admin/orders", label: "Orders", icon: ShoppingBag },
-  
-  { to: "/admin/cod-collections", label: "COD Collections", icon: Package },
-  { to: "/admin/returns", label: "Returns", icon: Package },
-  { to: "/admin/reports", label: "Reports", icon: BarChart3 },
-  { to: "/admin/delivery-staff", label: "Delivery Staff", icon: UserRound, exact: true },
-  { to: "/admin/delivery-staff-report", label: "Delivery Staff Report", icon: ChartColumn, exact: true },
-  { to: "/admin/audit-logs", label: "Audit Logs", icon: History, exact: true },
+  { to: "/admin/dashboard", label: "Overview", icon: ChartColumn, exact: true, module: "dashboard" },
+  { to: "/admin/products/add", label: "Add Product", icon: PlusCircle, exact: true, module: "products", action: "create" },
+  { to: "/admin/products", label: "View All Products", icon: Package, exact: true, module: "products" },
+  { to: "/admin/orders", label: "Orders", icon: ShoppingBag, module: "orders" },
+  { to: "/admin/cod-collections", label: "COD Collections", icon: Package, module: "payments_cod" },
+  { to: "/admin/returns", label: "Returns", icon: Package, module: "returns_replacements" },
+  { to: "/admin/reports", label: "Reports", icon: BarChart3, module: "reports" },
+  { to: "/admin/delivery-staff", label: "Delivery Staff", icon: UserRound, exact: true, module: "delivery_staff" },
+  { to: "/admin/delivery-staff-report", label: "Delivery Staff Report", icon: ChartColumn, exact: true, module: "reports" },
+  { to: "/admin/audit-logs", label: "Audit Logs", icon: History, exact: true, module: "audit_logs" },
+  { to: "/admin/admins", label: "Admin Management", icon: ShieldCheck, exact: true, module: "admin_management", masterOnly: true },
 ];
 
 export default function Navbar({ admin = false }) {
@@ -718,7 +729,9 @@ export default function Navbar({ admin = false }) {
   const [searchText, setSearchText] = useState("");
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [adminUnreadCount, setAdminUnreadCount] = useState(0);
+  const [adminAccess, setAdminAccess] = useState(null);
   const [adminNotificationsOpen, setAdminNotificationsOpen] = useState(false);
+  const canView = useCallback((moduleKey, action = "view") => adminAccess?.role === "master" || adminAccess?.permissions?.[moduleKey]?.[action] === true, [adminAccess]);
 
   useEffect(() => {
     let mounted = true;
@@ -754,6 +767,19 @@ export default function Navbar({ admin = false }) {
   }, [location.pathname]);
 
   useEffect(() => {
+    if (!admin) return undefined;
+    let active = true;
+    apiRequest("/admin/me")
+      .then((data) => {
+        if (!active) return;
+        setAdminAccess(data.admin || null);
+        localStorage.setItem("admin_access", JSON.stringify(data.admin || {}));
+      })
+      .catch(() => { if (active) setAdminAccess(null); });
+    return () => { active = false; };
+  }, [admin, location.pathname]);
+
+  useEffect(() => {
     if (!adminNotificationsOpen) return undefined;
     const close = (event) => {
       if (event.type === "keydown" ? event.key === "Escape" : !notificationRef.current?.contains(event.target)) {
@@ -769,7 +795,7 @@ export default function Navbar({ admin = false }) {
   }, [adminNotificationsOpen]);
 
   useEffect(() => {
-    if (!admin) return undefined;
+    if (!admin || !canView("notifications")) return undefined;
     let active = true;
     const load = async () => {
       try {
@@ -784,7 +810,7 @@ export default function Navbar({ admin = false }) {
     load();
     const timer = window.setInterval(load, 10000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [admin]);
+  }, [admin, adminAccess, canView]);
 
   async function openAdminNotification(item) {
     try {
@@ -841,7 +867,16 @@ export default function Navbar({ admin = false }) {
 
   const isActive = (path) => location.pathname === path;
 
-  const adminLinks = ADMIN_LINKS.map(({ to, label, icon: Icon, exact }) => {
+  async function handleAdminLogout() {
+    try { await apiRequest("/admin/logout", { method: "POST" }); } catch (error) { console.error("Admin logout error:", error.message); }
+    localStorage.removeItem("admin_session_active");
+    localStorage.removeItem("admin_access");
+    localStorage.removeItem("admin_token");
+    setAdminAccess(null);
+    navigate("/admin/login", { replace: true });
+  }
+
+  const adminLinks = ADMIN_LINKS.filter(({ module, action = "view", masterOnly }) => canView(module, action) && (!masterOnly || adminAccess?.role === "master")).map(({ to, label, icon: Icon, exact }) => {
     const active = exact ? isActive(to) : location.pathname.startsWith(to);
     return (
       <Link key={to} to={to} className={active ? "active" : ""} onClick={closeMobileMenu}>
@@ -884,7 +919,7 @@ export default function Navbar({ admin = false }) {
           </form>
         )}
 
-        {admin && (
+        {admin && canView("notifications") && (
               <div className="nav-admin-notifications" ref={notificationRef}>
                 <button type="button" className="nav-admin-notification-button" onClick={() => { setAdminNotificationsOpen((open) => !open); closeMobileMenu(); }} aria-label={`Notifications, ${adminUnreadCount} unread`} aria-expanded={adminNotificationsOpen}>
                   <Bell size={17} /> <span className="nav-admin-notification-label">Notifications</span>
@@ -900,9 +935,15 @@ export default function Navbar({ admin = false }) {
         {/* DESKTOP ACTIONS */}
         <div className="navbar-actions">
           {admin ? (
-            <Link to="/" className="nav-link">
-              <ShoppingBag size={17} /> View Website
-            </Link>
+            <>
+              <span className="nav-link" title="Signed-in administrator">{adminAccess?.username || "Admin"} · {adminAccess?.role === "master" ? "Master Admin" : "Normal Admin"}</span>
+              <Link to="/" className="nav-link">
+                <ShoppingBag size={17} /> View Website
+              </Link>
+              <button type="button" className="nav-link nav-button" onClick={handleAdminLogout}>
+                <LogOut size={17} /> Logout
+              </button>
+            </>
           ) : (
             <>
               <Link
@@ -956,15 +997,15 @@ export default function Navbar({ admin = false }) {
                 </>
               )}
 
-              <Link to="/delivery/login" className="nav-link">
+              {/* <Link to="/delivery/login" className="nav-link">
                 <Package size={16} />
                 Delivery Login
-              </Link>
+              </Link> */}
 
-              <Link to="/admin/login" className="nav-admin-link">
+              {/* <Link to="/admin/login" className="nav-admin-link">
                 <ShieldCheck size={16} />
                 Admin
-              </Link>
+              </Link> */}
             </>
           )}
         </div>
@@ -1011,49 +1052,40 @@ export default function Navbar({ admin = false }) {
               </Link>
 
               <div className="nav-dropdown-menu">
-                <Link
-                  to="/products?category=Laser Printers"
-                  onClick={closeMobileMenu}
-                >
-                  Laser Printers
-                </Link>
-
-                <Link
-                  to="/products?category=Inkjet Printers"
-                  onClick={closeMobileMenu}
-                >
-                  Inkjet Printers
-                </Link>
-
-                <Link
-                  to="/products?category=Barcode Printers"
-                  onClick={closeMobileMenu}
-                >
-                  Barcode Printers
-                </Link>
-
-                <Link
-                  to="/products?category=Multifunction Printers"
-                  onClick={closeMobileMenu}
-                >
-                  Multifunction Printers
-                </Link>
+                <Link to="/products?category=Printers" onClick={closeMobileMenu}>All Printers</Link>
+                <Link to="/products?category=Printers&technology=laser" onClick={closeMobileMenu}>Laser Printers</Link>
+                <Link to="/products?category=Printers&technology=inkjet" onClick={closeMobileMenu}>Inkjet Printers</Link>
+                <Link to="/products?category=Printers&technology=barcode" onClick={closeMobileMenu}>Barcode Printers</Link>
+                <Link to="/products?category=Printers&functionType=multi" onClick={closeMobileMenu}>Multifunction Printers</Link>
+                <Link to="/products?category=Printers&printerType=mono" onClick={closeMobileMenu}>Monochrome Printers</Link>
+                <Link to="/products?category=Printers&printerType=colour" onClick={closeMobileMenu}>Colour Printers</Link>
+                <Link to="/products?category=Printers&format=a3" onClick={closeMobileMenu}>A3 Printers</Link>
+                <Link to="/products?category=Printers&format=a4" onClick={closeMobileMenu}>A4 Printers</Link>
               </div>
             </div>
 
-            <Link
-              to="/products?category=Toners%20%26%20Cartridges"
-              onClick={closeMobileMenu}
-            >
-              Toners & Cartridges
+            <Link to="/products?category=Toner%20Cartridges" onClick={closeMobileMenu}>
+              Toner Cartridges
             </Link>
 
-            <Link
-              to="/products?category=Accessories"
-              onClick={closeMobileMenu}
-            >
+            <Link to="/products?category=Ink%20Cartridges" onClick={closeMobileMenu}>
+              Ink Cartridges
+            </Link>
+
+            <Link to="/products?category=Printer%20Accessories" onClick={closeMobileMenu}>
               Accessories
             </Link>
+
+            <div className="nav-dropdown">
+              <Link to="/products" className="nav-dropdown-trigger">
+                More Supplies <ChevronDown size={15} />
+              </Link>
+              <div className="nav-dropdown-menu">
+                <Link to="/products?category=Drum%20Units" onClick={closeMobileMenu}>Drum Units</Link>
+                <Link to="/products?category=Printer%20Parts" onClick={closeMobileMenu}>Printer Parts</Link>
+               
+              </div>
+            </div>
 
             <Link
               to="/products?view=brands"
@@ -1083,6 +1115,9 @@ export default function Navbar({ admin = false }) {
           <Link to="/" onClick={closeMobileMenu}>
             <ShoppingBag size={16} /> View Website
           </Link>
+          <button type="button" onClick={handleAdminLogout}>
+            <LogOut size={16} /> Logout
+          </button>
         </div>
       )}
 
@@ -1105,40 +1140,17 @@ export default function Navbar({ admin = false }) {
           <Link to="/" onClick={closeMobileMenu}>Home</Link>
           <Link to="/products" onClick={closeMobileMenu}>All Products</Link>
 
-          <Link
-            to="/products?category=Laser Printers"
-            onClick={closeMobileMenu}
-          >
-            Laser Printers
-          </Link>
-
-          <Link
-            to="/products?category=Inkjet Printers"
-            onClick={closeMobileMenu}
-          >
-            Inkjet Printers
-          </Link>
-
-          <Link
-            to="/products?category=Barcode Printers"
-            onClick={closeMobileMenu}
-          >
-            Barcode Printers
-          </Link>
-
-          <Link
-            to="/products?category=Toners%20%26%20Cartridges"
-            onClick={closeMobileMenu}
-          >
-            Toners & Cartridges
-          </Link>
-
-          <Link
-            to="/products?category=Accessories"
-            onClick={closeMobileMenu}
-          >
-            Accessories
-          </Link>
+          <Link to="/products?category=Printers" onClick={closeMobileMenu}>All Printers</Link>
+          <Link to="/products?category=Printers&technology=laser" onClick={closeMobileMenu}>Laser Printers</Link>
+          <Link to="/products?category=Printers&technology=inkjet" onClick={closeMobileMenu}>Inkjet Printers</Link>
+          <Link to="/products?category=Printers&technology=barcode" onClick={closeMobileMenu}>Barcode Printers</Link>
+          <Link to="/products?category=Printers&functionType=multi" onClick={closeMobileMenu}>Multifunction Printers</Link>
+          <Link to="/products?category=Toner%20Cartridges" onClick={closeMobileMenu}>Toner Cartridges</Link>
+          <Link to="/products?category=Ink%20Cartridges" onClick={closeMobileMenu}>Ink Cartridges</Link>
+          <Link to="/products?category=Drum%20Units" onClick={closeMobileMenu}>Drum Units</Link>
+          <Link to="/products?category=Printer%20Parts" onClick={closeMobileMenu}>Printer Parts</Link>
+          <Link to="/products?category=Printer%20Accessories" onClick={closeMobileMenu}>Printer Accessories</Link>
+          <Link to="/products?category=Labels%20%26%20Ribbons" onClick={closeMobileMenu}>Labels & Ribbons</Link>
 
           <Link
             to="/products?view=brands"

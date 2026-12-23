@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiRequest } from "../services/api";
-import { ArrowLeft, ArrowRight, User, MapPin, Package, Receipt, Truck } from "lucide-react";
+import { ArrowLeft, User, MapPin, Package, Receipt, Truck } from "lucide-react";
 import Navbar from "../components/Navbar";
+import { printInvoice } from "../utils/invoiceDocument";
+import useAdminPermissions from "../hooks/useAdminPermissions";
 
 /* ---------- UI styles only (same red & white theme as AdminDashboard) ---------- */
 const css = `
@@ -10,7 +12,7 @@ const css = `
   --a1: #e11d2e;
   --a2: #b3121f;
   --a3: #7a0b14;
-  --soft: #fdecee;
+  --soft: #ffffff;
   --line: #f3d3d6;
   --ink: #3b1f23;
   --muted: #7c5b5f;
@@ -221,16 +223,6 @@ function formatISTDateTime(value) {
   }).format(date) : "—";
 }
 
-function getISTDateKey(value) {
-  const date = parseISTDate(value);
-  if (!date) return "";
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: IST_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit"
-  }).formatToParts(date);
-  const part = type => parts.find(item => item.type === type)?.value || "";
-  return `${part("year")}-${part("month")}-${part("day")}`;
-}
-
 const money = v => v == null ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const label = v => String(v || "—").replaceAll("_", " ");
 const activityLabel = value => {
@@ -269,56 +261,59 @@ function escapeHtml(value) {
 
 /* ---------- Delivery challan print layout ---------- */
 const challanStyles = `
-  @page { size: A4; margin: 12mm; }
+  @page { size: A4; margin: 9mm; }
   * { box-sizing: border-box; margin: 0; padding: 0;
       -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { font-family: "Segoe UI", Arial, sans-serif; color: #2b1a1d; font-size: 13px; line-height: 1.5; }
-  .sheet { max-width: 186mm; margin: 0 auto; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1f2733; font-size: 12px; line-height: 1.5; }
+  .sheet { max-width: 192mm; margin: 0 auto; border: 1.5px solid #273444; border-top: 6px solid #a91527; }
 
-  .head { display: flex; justify-content: space-between; align-items: center; gap: 20px;
-          padding: 22px 26px; border-radius: 14px; color: #fff;
-          background: linear-gradient(135deg, #e11d2e, #b3121f 55%, #7a0b14); }
-  .brand { font-size: 28px; font-weight: 800; letter-spacing: 2px; }
-  .tagline { font-size: 11px; opacity: .85; }
-  .doc { text-align: right; }
-  .doc h1 { font-size: 17px; letter-spacing: 3px; }
-  .doc span { display: inline-block; margin-top: 6px; padding: 4px 12px; border-radius: 99px;
-              background: #fff; color: #b3121f; font-weight: 800; font-size: 12px; }
+  .head { display: flex; justify-content: space-between; align-items: stretch; border-bottom: 1.5px solid #273444; }
+  .head > div { padding: 14px; }
+  .head > div:first-child { flex: 1; }
+  .brand { font-size: 22px; font-weight: 800; color: #a91527; line-height: 1.2; margin-bottom: 4px; }
+  .tagline { font-size: 11px; color: #4b5565; }
+  .doc { min-width: 64mm; text-align: right; background: #fbf1f2; border-left: 1px solid #c5ccd6; }
+  .doc h1 { font-size: 18px; letter-spacing: 2px; color: #a91527; }
+  .doc span { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 800; }
 
-  .meta { display: grid; grid-template-columns: 1.4fr 1.3fr .8fr .7fr; margin: 14px 0;
-          border: 1px solid #f3d3d6; border-radius: 12px; }
-  .meta div { padding: 10px 14px; border-left: 1px solid #f3d3d6; overflow-wrap: anywhere; }
-  .meta div:first-child { border-left: 0; }
-  .label { display: block; font-size: 10px; font-weight: 800; letter-spacing: 1.2px;
-           text-transform: uppercase; color: #9a7377; }
-  .meta b { font-size: 13.5px; }
+  .meta { display: grid; grid-template-columns: 1.4fr 1.3fr .8fr .7fr; border-bottom: 1px solid #c5ccd6; }
+  .meta div { padding: 8px 10px; overflow-wrap: anywhere; }
+  .meta div + div { border-left: 1px solid #c5ccd6; }
+  .label { display: block; font-size: 9px; font-weight: 800; letter-spacing: .8px;
+           text-transform: uppercase; color: #667085; }
+  .meta b { font-size: 12px; }
 
-  .customer { padding: 14px 18px; border: 1px solid #f3d3d6; border-left: 5px solid #e11d2e;
-              border-radius: 12px; background: #fff8f8; overflow-wrap: anywhere; }
-  .customer .name { font-size: 17px; font-weight: 800; margin: 4px 0 2px; }
-  .address { margin-top: 8px; padding-top: 8px; border-top: 1px dashed #efc5c9; white-space: pre-line; }
+  .transport { padding: 8px 10px; border-bottom: 1px solid #c5ccd6; background: #f4f6f8; overflow-wrap: anywhere; }
 
-  table { width: 100%; margin-top: 16px; border-collapse: collapse; }
-  th { padding: 10px 12px; background: #b3121f; color: #fff; text-align: left;
-       font-size: 10.5px; letter-spacing: 1.2px; text-transform: uppercase; }
-  td { padding: 11px 12px; border-bottom: 1px solid #f3d3d6; vertical-align: top; overflow-wrap: anywhere; }
-  tbody tr:nth-child(even) { background: #fff8f8; }
+  .customer { padding: 0 10px 10px; overflow-wrap: anywhere; }
+  .customer > .label { margin: 0 -10px 8px; padding: 6px 10px; background: #eef1f5;
+                       border-bottom: 1px solid #c5ccd6; color: #273444; font-size: 10px; }
+  .customer .name { font-size: 15px; font-weight: 800; margin-bottom: 2px; }
+  .address { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #c5ccd6; white-space: pre-line; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { padding: 8px 10px; background: #273444; color: #fff; text-align: left; border: 1px solid #4a5868;
+       font-size: 9.5px; letter-spacing: .8px; text-transform: uppercase; }
+  td { padding: 8px 10px; border: 1px solid #c5ccd6; vertical-align: top; overflow-wrap: anywhere; }
+  th:first-child, td:first-child { border-left: 0; }
+  th:last-child, td:last-child { border-right: 0; }
+  tbody tr:nth-child(even) { background: #f7f8fa; }
   tr { break-inside: avoid; }
   .center { text-align: center; }
 
-  .total { display: flex; justify-content: flex-end; margin-top: 12px; }
-  .total div { display: flex; gap: 28px; align-items: center; padding: 9px 18px; border-radius: 10px;
-               background: #fdecee; border: 1px solid #f7c9ce; color: #7a0b14; font-weight: 700; }
-  .total strong { font-size: 20px; }
+  .total { display: flex; justify-content: flex-end; border-bottom: 1.5px solid #273444; break-inside: avoid; }
+  .total div { display: flex; justify-content: space-between; align-items: center; gap: 28px;
+               min-width: 64mm; padding: 8px 12px; background: #a91527; color: #fff; font-weight: 700; }
+  .total strong { font-size: 18px; }
 
   .closing { break-inside: avoid; }
-  .note { margin-top: 18px; padding: 10px 14px; border-radius: 10px; border: 1px dashed #e6a2a9;
-          text-align: center; color: #7c5b5f; }
-  .signs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 18px; }
-  .sign { height: 105px; padding: 10px 12px; border: 1px solid #f3d3d6; border-radius: 12px;
-          display: flex; flex-direction: column; justify-content: space-between; }
-  .sign small { border-top: 1px solid #8d6a6e; padding-top: 5px; text-align: center; color: #7c5b5f; }
-  footer { margin-top: 18px; text-align: center; font-size: 10.5px; color: #9a7377; }
+  .note { padding: 9px 12px; border-bottom: 1px solid #c5ccd6; text-align: center; color: #4b5565; }
+  .signs { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .sign { min-height: 105px; padding: 8px 10px; display: flex; flex-direction: column; justify-content: space-between; }
+  .sign + .sign { border-left: 1px solid #c5ccd6; }
+  .sign small { border-top: 1px solid #667085; padding-top: 5px; text-align: center; color: #4b5565; }
+  footer { padding: 7px 10px; text-align: center; font-size: 9.5px; color: #667085;
+           border-top: 1px solid #c5ccd6; background: #f4f6f8; }
 `;
 
 function buildChallanHtml(challan, challanDate) {
@@ -327,6 +322,7 @@ function buildChallanHtml(challan, challanDate) {
       <td class="center">${index + 1}</td>
       <td><b>${escapeHtml(item.product_name)}</b></td>
       <td>${escapeHtml(item.sku || "—")}</td>
+      <td>${escapeHtml(item.hsn_code || "—")}</td>
       <td class="center"><b>${Number(item.quantity || 0)}</b></td>
     </tr>`).join("");
 
@@ -341,8 +337,9 @@ function buildChallanHtml(challan, challanDate) {
   <div class="sheet">
     <header class="head">
       <div>
-        <div class="brand">VIB ECOM</div>
-        <div class="tagline">Goods dispatch document · No prices shown</div>
+        <div class="brand">${escapeHtml(challan.seller?.legal_name || "Vibrant Infotech")}</div>
+        <div class="tagline">${escapeHtml([challan.seller?.address_line1, challan.seller?.address_line2, challan.seller?.city, challan.seller?.state, challan.seller?.pincode].filter(Boolean).join(", "))}</div>
+        <div class="tagline">GSTIN: ${escapeHtml(challan.seller?.gstin || "Not configured")} · Goods dispatch document · No prices shown</div>
       </div>
       <div class="doc">
         <h1>DELIVERY CHALLAN</h1>
@@ -356,10 +353,16 @@ function buildChallanHtml(challan, challanDate) {
       <div><span class="label">Payment</span><b>${escapeHtml(String(challan.payment_method || "—").toUpperCase())}</b></div>
       <div><span class="label">Total Qty</span><b>${Number(challan.total_quantity || 0)}</b></div>
     </section>
+    <section class="transport">
+      <b>Dispatch purpose:</b> ${escapeHtml(challan.dispatch_reason || "Supply of goods")}
+      &nbsp; <b>Transport mode:</b> ${escapeHtml(challan.transport_mode || "—")}
+      &nbsp; <b>Vehicle / Tracking:</b> ${escapeHtml(challan.vehicle_number || "To be recorded")}
+    </section>
 
     <section class="customer">
       <span class="label">Deliver To</span>
       <div class="name">${escapeHtml(challan.customer_name || "—")}</div>
+      <div>Place of Supply: ${escapeHtml(challan.place_of_supply || "—")}</div>
       <div>${[challan.customer_mobile, challan.customer_email].filter(Boolean).map(escapeHtml).join(" &nbsp;•&nbsp; ")}</div>
       <div class="address">${escapeHtml(challan.shipping_address || "—")}</div>
     </section>
@@ -369,7 +372,8 @@ function buildChallanHtml(challan, challanDate) {
         <tr>
           <th class="center" style="width:48px">#</th>
           <th>Product</th>
-          <th style="width:28%">SKU</th>
+          <th style="width:20%">SKU</th>
+          <th style="width:18%">HSN</th>
           <th class="center" style="width:64px">Qty</th>
         </tr>
       </thead>
@@ -385,7 +389,7 @@ function buildChallanHtml(challan, challanDate) {
       <div class="signs">
         <div class="sign"><span class="label">Delivery Staff</span><small>Name &amp; Signature</small></div>
         <div class="sign"><span class="label">Customer</span><small>Signature &amp; Date</small></div>
-        <div class="sign"><span class="label">For VIB ECOM</span><small>Authorized Signature</small></div>
+        <div class="sign"><span class="label">For ${escapeHtml(challan.seller?.legal_name || "Vibrant Infotech")}</span><small>Authorized Signature</small></div>
       </div>
       <footer>This is a computer-generated delivery challan.</footer>
     </div>
@@ -396,6 +400,15 @@ function buildChallanHtml(challan, challanDate) {
 }
 
 export default function AdminOrderDetail() {
+  const { can } = useAdminPermissions();
+  const canViewOrders = can("orders", "view");
+  const canEditOrders = can("orders", "edit");
+  const canEditReturns = can("returns_replacements", "edit");
+  const canEditRefunds = can("refunds", "edit");
+  const canCreateRefunds = can("refunds", "create");
+  const canViewRefunds = can("refunds", "view") || canEditRefunds || canCreateRefunds;
+  const canLoadStaff = can("delivery_staff", "view") || canEditOrders || canEditReturns;
+
   const { id } = useParams();
   const [order, setOrder] = useState(null);
   const [staff, setStaff] = useState([]);
@@ -403,6 +416,7 @@ export default function AdminOrderDetail() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  const [statusSaving, setStatusSaving] = useState(false);
   const [refund, setRefund] = useState(null);
   const [refundMethod, setRefundMethod] = useState("upi");
   const [refundReference, setRefundReference] = useState("");
@@ -425,8 +439,8 @@ export default function AdminOrderDetail() {
     try {
       const [d, s, r] = await Promise.all([
         apiRequest(`/orders/admin/${id}`),
-        apiRequest("/delivery/admin/staff"),
-        apiRequest(`/delivery/admin/orders/${id}/refund`)
+        canLoadStaff ? apiRequest("/delivery/admin/staff") : Promise.resolve({ staff: [] }),
+        canViewRefunds ? apiRequest(`/delivery/admin/orders/${id}/refund`) : Promise.resolve({ refund: null })
       ]);
       setOrder(d.order);
       setStaff(s.staff || []);
@@ -443,9 +457,46 @@ export default function AdminOrderDetail() {
       setReplacementDispatchNote(d.order.product_return?.replacement_dispatch_note || "");
       setError("");
     } catch (e) { setError(e.message); }
-  }, [id]);
+  }, [id, canLoadStaff, canViewRefunds]);
 
   useEffect(() => { load(); }, [load]);
+
+  const ORDER_STATUSES = [
+    "pending_confirmation",
+    "confirmed",
+    "processing",
+    "packing",
+    "ready_to_ship",
+    "shipped",
+    "delivered",
+    "cancelled"
+  ];
+  const FINAL_ORDER_STATUSES = ["delivered", "cancelled"];
+
+  async function updateOrderStatus(nextStatus) {
+    if (!order || nextStatus === order.order_status) return;
+
+    if (FINAL_ORDER_STATUSES.includes(nextStatus) &&
+        !window.confirm(`Mark order ${order.order_number} as ${label(nextStatus)}? This action is final and cannot be changed from the admin screen.`)) {
+      return;
+    }
+
+    setStatusSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      await apiRequest(`/orders/admin/${id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ order_status: nextStatus })
+      });
+      setMessage(`Order ${order.order_number} updated to ${label(nextStatus)}.`);
+      await load();
+    } catch (e) {
+      setError(e.message || "Unable to update order status.");
+    } finally {
+      setStatusSaving(false);
+    }
+  }
 
   async function assign() {
     setSaving(true); setError(""); setMessage("");
@@ -479,6 +530,28 @@ export default function AdminOrderDetail() {
     } catch (e) {
       printWindow.close();
       setError(e.message || "Unable to generate delivery challan.");
+    }
+  }
+
+  async function printTaxInvoice() {
+    setError(""); setMessage("");
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setError("Allow pop-ups to print the tax invoice.");
+      return;
+    }
+    printWindow.document.write("<p style='font-family:Arial;padding:24px'>Preparing tax invoice…</p>");
+    try {
+      const data = await apiRequest(`/orders/admin/${id}/invoice`, { method: "POST" });
+      printInvoice(data.invoice, printWindow);
+      if (data.invoice.document_status === "draft") {
+        setMessage(`Draft invoice ${data.invoice.invoice_number} created. It is NOT a valid tax invoice yet. Complete the accounting setup shown in the printed draft.`);
+      } else {
+        setMessage(`Tax invoice ${data.invoice.invoice_number} is ready.`);
+      }
+    } catch (e) {
+      printWindow.close();
+      setError(e.message || "Unable to generate tax invoice.");
     }
   }
 
@@ -668,9 +741,14 @@ export default function AdminOrderDetail() {
           </div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
             {order && ["confirmed", "processing", "packing", "ready_to_ship", "shipped", "delivered"].includes(order.order_status) && (
-              <button type="button" className="adm-btn adm-btn-light" onClick={printDeliveryChallan}>
-                <Receipt size={17} /> Delivery challan / Print
-              </button>
+              <>
+                <button type="button" className="adm-btn adm-btn-light" hidden={!canViewOrders} onClick={printTaxInvoice}>
+                  <Receipt size={17} /> Tax invoice / Print
+                </button>
+                <button type="button" className="adm-btn adm-btn-light" hidden={!canViewOrders} onClick={printDeliveryChallan}>
+                  <Receipt size={17} /> Delivery challan / Print
+                </button>
+              </>
             )}
             <Link to="/admin/orders" className="adm-btn adm-btn-light">
               <ArrowLeft size={17} /> Back to orders
@@ -706,6 +784,36 @@ export default function AdminOrderDetail() {
             </section>
 
             <h2 className="adm-heading">Update status</h2>
+            <section className="adm-card" style={{ marginBottom: 20 }}>
+              <h2 className="adm-card-title"><Package size={22} /> Order fulfilment status</h2>
+              <div className="adm-assign">
+                <label htmlFor="order-status">Order status</label>
+                {canEditOrders ? (
+                  <>
+                    <select
+                      id="order-status"
+                      value={order.order_status || "pending_confirmation"}
+                      disabled={statusSaving || FINAL_ORDER_STATUSES.includes(order.order_status)}
+                      onChange={e => updateOrderStatus(e.target.value)}
+                    >
+                      {[...new Set([...ORDER_STATUSES, order.order_status].filter(Boolean))].map(status => (
+                        <option key={status} value={status}>{label(status)}</option>
+                      ))}
+                    </select>
+                    <p className="adm-muted">
+                      Update the order through confirmation, processing, packing, dispatch and delivery.
+                      Delivered and cancelled orders are final.
+                    </p>
+                    {FINAL_ORDER_STATUSES.includes(order.order_status) && (
+                      <p className="adm-warn">This order is {label(order.order_status).toLowerCase()} and its status is locked.</p>
+                    )}
+                  </>
+                ) : (
+                  <span className="adm-value">{label(order.order_status)}</span>
+                )}
+                {statusSaving && <p className="adm-muted">Saving order status…</p>}
+              </div>
+            </section>
             <div className="adm-actions">
               {order.product_return && (
                 <section className="adm-card">
@@ -740,8 +848,8 @@ export default function AdminOrderDetail() {
                         <label htmlFor="return-admin-note">Admin review note {order.product_return.return_status === "requested" ? "(required for rejection)" : ""}</label>
                         <textarea id="return-admin-note" rows="3" value={returnAdminNote} onChange={e => setReturnAdminNote(e.target.value)} placeholder="Add review notes or rejection reason" />
                         <div className="adm-pills">
-                          <button type="button" className="adm-btn adm-btn-primary" disabled={returnSaving} onClick={() => reviewReturn("approve")}>{returnSaving ? "Saving…" : `Approve ${requestLabel.toLowerCase()}`}</button>
-                          <button type="button" className="adm-btn adm-btn-danger" disabled={returnSaving || !returnAdminNote.trim()} onClick={() => reviewReturn("reject")}>Reject {requestLabel.toLowerCase()}</button>
+                          <button type="button" className="adm-btn adm-btn-primary" disabled={returnSaving} hidden={!canEditReturns} onClick={() => reviewReturn("approve")}>{returnSaving ? "Saving…" : `Approve ${requestLabel.toLowerCase()}`}</button>
+                          <button type="button" className="adm-btn adm-btn-danger" disabled={returnSaving || !returnAdminNote.trim()} hidden={!canEditReturns} onClick={() => reviewReturn("reject")}>Reject {requestLabel.toLowerCase()}</button>
                         </div>
                       </>
                     )}
@@ -749,24 +857,24 @@ export default function AdminOrderDetail() {
                     {["pickup_pending", "pickup_assigned"].includes(order.product_return.return_status) && (
                       <>
                         <label htmlFor="return-delivery-staff">Assign return pickup to</label>
-                        <select id="return-delivery-staff" value={returnStaffId} onChange={e => setReturnStaffId(e.target.value)}>
+                        <select id="return-delivery-staff" value={returnStaffId} hidden={!canEditReturns} onChange={e => setReturnStaffId(e.target.value)}>
                           <option value="">Select delivery staff</option>
                           {staff.filter(person => person.is_active).map(person => <option key={person.id} value={person.id}>{person.full_name} — {person.mobile}</option>)}
                         </select>
-                        <button type="button" className="adm-btn adm-btn-primary" disabled={returnSaving || !returnStaffId} onClick={assignReturnPickup}>{returnSaving ? "Saving…" : order.product_return.return_status === "pickup_assigned" ? "Reassign pickup" : "Assign pickup"}</button>
+                        <button type="button" className="adm-btn adm-btn-primary" disabled={returnSaving || !returnStaffId} hidden={!canEditReturns} onClick={assignReturnPickup}>{returnSaving ? "Saving…" : order.product_return.return_status === "pickup_assigned" ? "Reassign pickup" : "Assign pickup"}</button>
                       </>
                     )}
 
                     {["received_at_warehouse", "inspection_pending"].includes(order.product_return.return_status) && (
                       <>
                         <label htmlFor="inspection-result">Product inspection result</label>
-                        <select id="inspection-result" value={inspectionResult} onChange={e => setInspectionResult(e.target.value)}>
+                        <select id="inspection-result" value={inspectionResult} hidden={!canEditReturns} onChange={e => setInspectionResult(e.target.value)}>
                           <option value="passed">Passed – {isReplacementRequest ? "eligible for replacement" : "eligible for refund"}</option>
                           <option value="failed">Failed – {isReplacementRequest ? "block replacement" : "block refund"}</option>
                         </select>
                         <label htmlFor="inspection-note">Inspection notes (required)</label>
-                        <textarea id="inspection-note" rows="3" value={inspectionNote} onChange={e => setInspectionNote(e.target.value)} placeholder="Condition, serial number, accessories and test results" />
-                        <button type="button" className="adm-btn adm-btn-primary" disabled={returnSaving || !inspectionNote.trim()} onClick={saveReturnInspection}>{returnSaving ? "Saving…" : "Save inspection"}</button>
+                        <textarea id="inspection-note" rows="3" value={inspectionNote} hidden={!canEditReturns} onChange={e => setInspectionNote(e.target.value)} placeholder="Condition, serial number, accessories and test results" />
+                        <button type="button" className="adm-btn adm-btn-primary" disabled={returnSaving || !inspectionNote.trim()} hidden={!canEditReturns} onClick={saveReturnInspection}>{returnSaving ? "Saving…" : "Save inspection"}</button>
                       </>
                     )}
 
@@ -790,7 +898,7 @@ export default function AdminOrderDetail() {
                             <select
                               id="replacement-delivery-staff"
                               value={replacementDeliveryStaffId}
-                              onChange={e => setReplacementDeliveryStaffId(e.target.value)}
+                              hidden={!canEditReturns} onChange={e => setReplacementDeliveryStaffId(e.target.value)}
                             >
                               <option value="">Select delivery partner</option>
                               {staff.filter(person => person.is_active).map(person => (
@@ -805,7 +913,7 @@ export default function AdminOrderDetail() {
                               className="adm-btn adm-btn-primary adm-btn-block"
                               style={{ marginTop: 12 }}
                               disabled={replacementAssignSaving || !replacementDeliveryStaffId}
-                              onClick={assignReplacementDelivery}
+                              hidden={!canEditReturns} onClick={assignReplacementDelivery}
                             >
                               {replacementAssignSaving ? "Assigning…" : order.product_return.replacement_delivery_staff_id ? "Reassign delivery partner" : "Assign delivery partner"}
                             </button>
@@ -827,19 +935,19 @@ export default function AdminOrderDetail() {
                         ) : (
                           <>
                             <label htmlFor="replacement-status">Replacement status</label>
-                            <select id="replacement-status" value={replacementStatus} onChange={e => setReplacementStatus(e.target.value)}>
+                            <select id="replacement-status" value={replacementStatus} hidden={!canEditReturns} onChange={e => setReplacementStatus(e.target.value)}>
                               <option value="packed">Packed</option>
                               <option value="shipped">Shipped</option>
                               <option value="out_for_delivery">Out for delivery</option>
                               <option value="delivered">Delivered</option>
                             </select>
                             <label htmlFor="replacement-courier">Courier name</label>
-                            <input id="replacement-courier" value={replacementCourier} onChange={e => setReplacementCourier(e.target.value)} placeholder="e.g. Delhivery, Blue Dart" />
+                            <input id="replacement-courier" value={replacementCourier} hidden={!canEditReturns} onChange={e => setReplacementCourier(e.target.value)} placeholder="e.g. Delhivery, Blue Dart" />
                             <label htmlFor="replacement-tracking-number">Tracking / AWB number</label>
-                            <input id="replacement-tracking-number" value={replacementTrackingNumber} onChange={e => setReplacementTrackingNumber(e.target.value)} placeholder="Enter courier tracking number" />
+                            <input id="replacement-tracking-number" value={replacementTrackingNumber} hidden={!canEditReturns} onChange={e => setReplacementTrackingNumber(e.target.value)} placeholder="Enter courier tracking number" />
                             <label htmlFor="replacement-dispatch-note">Dispatch note</label>
                             <textarea id="replacement-dispatch-note" rows="3" value={replacementDispatchNote} onChange={e => setReplacementDispatchNote(e.target.value)} placeholder="Optional dispatch or delivery note" />
-                            <button type="button" className="adm-btn adm-btn-primary adm-btn-block" disabled={replacementTrackingSaving || !replacementCourier.trim() || !replacementTrackingNumber.trim()} onClick={saveReplacementTracking}>
+                            <button type="button" className="adm-btn adm-btn-primary adm-btn-block" disabled={replacementTrackingSaving || !replacementCourier.trim() || !replacementTrackingNumber.trim()} hidden={!canEditReturns} onClick={saveReplacementTracking}>
                               {replacementTrackingSaving ? "Saving replacement tracking…" : "Save replacement tracking"}
                             </button>
                           </>
@@ -864,13 +972,13 @@ export default function AdminOrderDetail() {
                   )}
                   <div className="adm-assign">
                     <label htmlFor="delivery-staff">Delivery staff</label>
-                    <select id="delivery-staff" value={assignedStaff} onChange={e => setAssignedStaff(e.target.value)}>
+                    <select id="delivery-staff" value={assignedStaff} hidden={!canEditOrders} onChange={e => setAssignedStaff(e.target.value)}>
                       <option value="">Unassigned</option>
                       {staff.filter(person => person.is_active).map(person => (
                         <option key={person.id} value={person.id}>{person.full_name} — {person.mobile}</option>
                       ))}
                     </select>
-                    <button type="button" className="adm-btn adm-btn-primary" disabled={saving || locked} onClick={assign}>
+                    <button type="button" className="adm-btn adm-btn-primary" disabled={saving || locked} hidden={!canEditOrders} onClick={assign}>
                       {saving ? "Saving…" : "Save assignment"}
                     </button>
                     {locked && <p className="adm-warn">Assignment is locked for delivered or cancelled orders.</p>}
@@ -885,7 +993,7 @@ export default function AdminOrderDetail() {
                 </section>
               )}
 
-              <section className="adm-card">
+              {canViewRefunds && <section className="adm-card">
                 <h2 className="adm-card-title"><Receipt size={22} /> Manual refund</h2>
                 {refund ? (
                   <>
@@ -899,11 +1007,11 @@ export default function AdminOrderDetail() {
                     {refund.refund_status === "processing" && (
                       <div className="adm-assign">
                         <label htmlFor="refund-note">Admin note (optional)</label>
-                        <textarea id="refund-note" rows="3" value={refundNote} onChange={e => setRefundNote(e.target.value)} />
-                        <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving} onClick={() => updateRefundStatus("refunded")}>
+                        <textarea id="refund-note" rows="3" value={refundNote} hidden={!canCreateRefunds && !canEditRefunds} onChange={e => setRefundNote(e.target.value)} />
+                        <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving} hidden={!canEditRefunds} onClick={() => updateRefundStatus("refunded")}>
                           {refundSaving ? "Saving…" : "Confirm money returned"}
                         </button>
-                        <button type="button" className="adm-btn adm-btn-danger" disabled={refundSaving} onClick={() => updateRefundStatus("failed")}>
+                        <button type="button" className="adm-btn adm-btn-danger" disabled={refundSaving} hidden={!canEditRefunds} onClick={() => updateRefundStatus("failed")}>
                           Mark refund failed
                         </button>
                       </div>
@@ -913,23 +1021,23 @@ export default function AdminOrderDetail() {
                   <div className="adm-assign">
                     <p className="adm-muted">{order.product_return ? "Record the refund for the returned products only. The backend calculates the return-item amount. The refund remains Processing until you confirm the money has been returned." : "Record a full manual refund. The order will remain Paid until you confirm that the money has been returned."}</p>
                     <label htmlFor="refund-method">Refund method</label>
-                    <select id="refund-method" value={refundMethod} onChange={e => setRefundMethod(e.target.value)}>
+                    <select id="refund-method" value={refundMethod} hidden={!canCreateRefunds} onChange={e => setRefundMethod(e.target.value)}>
                       <option value="upi">UPI</option>
                       <option value="bank_transfer">Bank transfer</option>
                     </select>
                     <label htmlFor="refund-reference">Transaction reference {refundMethod === "upi" ? "(required)" : "(optional)"}</label>
-                    <input id="refund-reference" value={refundReference} onChange={e => setRefundReference(e.target.value)} maxLength={150} />
+                    <input id="refund-reference" value={refundReference} hidden={!canCreateRefunds} onChange={e => setRefundReference(e.target.value)} maxLength={150} />
                     <label htmlFor="refund-note-new">Admin note (optional)</label>
-                    <textarea id="refund-note-new" rows="3" value={refundNote} onChange={e => setRefundNote(e.target.value)} />
+                    <textarea id="refund-note-new" rows="3" value={refundNote} hidden={!canCreateRefunds && !canEditRefunds} onChange={e => setRefundNote(e.target.value)} />
                     <div className="adm-row"><span>{order.product_return ? "Return item refund amount" : "Full refund amount"}</span><b>{money(order.product_return ? returnRefundAmount : order.total_amount)}</b></div>
-                    <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving || (refundMethod === "upi" && !refundReference.trim())} onClick={createRefund}>
+                    <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving || (refundMethod === "upi" && !refundReference.trim())} hidden={!canCreateRefunds} onClick={createRefund}>
                       {refundSaving ? "Saving…" : "Record refund"}
                     </button>
                   </div>
                 ) : (
                   <p className="adm-warn">{order.payment_status !== "paid" ? "Refund is available only for orders with Paid payment status." : `Return refund is not available at this stage. Current return status: ${label(order.product_return?.return_status)}. The return must be received at the warehouse and pass inspection first.`}</p>
                 )}
-              </section>
+              </section>}
             </div>
 
             <h2 className="adm-heading">Details</h2>

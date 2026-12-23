@@ -2,9 +2,12 @@ const express = require("express");
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const db = require("../db");
+const { requireAdmin, requirePermission, requireAnyPermission } = require("../middleware/adminAuth");
 
 const router = express.Router();
 const { sendEmail } = require("../services/emailService");
+const { getSellerConfig } = require("../services/sellerConfig");
+const { calculateInvoice, financialYear, makeDraftNumber } = require("../services/invoiceService");
 // Best-effort notification fan-out after a successful business commit.
 async function notifyAdmins({ eventType, title, message, referenceType, referenceId, dedupeKey }) {
   try {
@@ -59,10 +62,23 @@ function decryptRefundDetails(value) {
   return JSON.parse(plain.toString("utf8"));
 }
 
-function buildChallanNumber() {
-  const d = new Date();
-  const date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
-  return `DC-${date}-${crypto.randomInt(100000, 999999)}`;
+async function reserveChallanNumber(connection) {
+  const fy = financialYear(new Date());
+  await connection.query(
+    `INSERT INTO delivery_challan_sequences (financial_year, next_number)
+     VALUES (?, 1) ON DUPLICATE KEY UPDATE financial_year = VALUES(financial_year)`,
+    [fy]
+  );
+  const [rows] = await connection.query(
+    "SELECT next_number FROM delivery_challan_sequences WHERE financial_year = ? FOR UPDATE",
+    [fy]
+  );
+  const sequence = Number(rows[0].next_number);
+  await connection.query(
+    "UPDATE delivery_challan_sequences SET next_number = next_number + 1 WHERE financial_year = ?",
+    [fy]
+  );
+  return `DC/${fy}/${String(sequence).padStart(5, "0")}`;
 }
 
 async function createDeliveryChallan(connection, orderId) {
@@ -74,6 +90,7 @@ async function createDeliveryChallan(connection, orderId) {
 
   const [orders] = await connection.query(
     `SELECT o.id, o.order_number, o.shipping_address, o.created_at, o.payment_method,
+            o.place_of_supply, o.customer_name_snapshot, o.customer_mobile_snapshot,
             c.full_name AS customer_name, c.email AS customer_email,
             c.mobile AS customer_mobile
      FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
@@ -83,7 +100,7 @@ async function createDeliveryChallan(connection, orderId) {
   if (!orders.length) throw new Error("Cannot create challan: order not found");
 
   const [items] = await connection.query(
-    `SELECT product_name, sku, quantity
+    `SELECT product_name, sku, hsn_code, quantity
      FROM order_items WHERE order_id = ? ORDER BY id`,
     [orderId]
   );
@@ -92,13 +109,19 @@ async function createDeliveryChallan(connection, orderId) {
     order_number: orders[0].order_number,
     order_date: orders[0].created_at,
     payment_method: orders[0].payment_method,
-    customer_name: orders[0].customer_name,
+    customer_name: orders[0].customer_name_snapshot || orders[0].customer_name,
     customer_email: orders[0].customer_email,
-    customer_mobile: orders[0].customer_mobile,
+    customer_mobile: orders[0].customer_mobile_snapshot || orders[0].customer_mobile,
+    place_of_supply: orders[0].place_of_supply || "",
+    seller: getSellerConfig(),
+    dispatch_reason: "Supply of goods",
+    transport_mode: "To be recorded at dispatch",
+    vehicle_number: "",
     shipping_address: orders[0].shipping_address,
     items: items.map(item => ({
       product_name: item.product_name,
       sku: item.sku,
+      hsn_code: item.hsn_code || "",
       quantity: Number(item.quantity)
     })),
     total_quantity: items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)
@@ -107,7 +130,7 @@ async function createDeliveryChallan(connection, orderId) {
   await connection.query(
     `INSERT INTO delivery_challans (order_id, challan_number, challan_snapshot)
      VALUES (?, ?, ?)`,
-    [orderId, buildChallanNumber(), JSON.stringify(snapshot)]
+    [orderId, await reserveChallanNumber(connection), JSON.stringify(snapshot)]
   );
 }
 
@@ -525,6 +548,7 @@ router.post("/", requireCustomer, async (req, res) => {
 
     const [products] = await connection.query(
       `SELECT id, name, price, stock_quantity, delivery_charge, sku,
+              hsn_code, gst_rate, price_includes_gst,
               refund_enabled, replacement_enabled, refund_days, replacement_days
        FROM products
        WHERE id IN (${placeholders}) AND is_published = 1
@@ -580,7 +604,10 @@ router.post("/", requireCustomer, async (req, res) => {
         });
       }
 
-      const lineSubtotal = Number((price * quantity).toFixed(2));
+      const priceIncludesGST = Number(product.price_includes_gst ?? 1) === 1;
+      const gstRate = product.gst_rate === null || product.gst_rate === undefined ? 0 : Number(product.gst_rate);
+      const baseLineValue = price * quantity;
+      const lineSubtotal = Number((baseLineValue * (!priceIncludesGST && gstRate > 0 ? 1 + gstRate / 100 : 1)).toFixed(2));
       const lineDelivery = Number((deliveryCharge * quantity).toFixed(2));
       subtotal += lineSubtotal;
       deliveryTotal += lineDelivery;
@@ -614,17 +641,21 @@ router.post("/", requireCustomer, async (req, res) => {
 
     const [orderResult] = await connection.query(
       `INSERT INTO orders
-        (order_number, customer_id, address_id, shipping_address,
+        (order_number, customer_id, address_id, shipping_address, place_of_supply,
+         customer_name_snapshot, customer_mobile_snapshot,
          subtotal, shipping_charge, total_amount,
          shipping_status, order_status,
          payment_method, payment_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                'quoted', 'pending_confirmation', ?, 'pending')`,
       [
         orderNumber,
         req.customerId,
         addressId,
         addressSnapshot,
+        address.state || null,
+        address.full_name || null,
+        address.mobile || null,
         subtotal,
         deliveryTotal,
         totalAmount,
@@ -635,17 +666,20 @@ router.post("/", requireCustomer, async (req, res) => {
     for (const line of orderLines) {
       await connection.query(
         `INSERT INTO order_items
-          (order_id, product_id, product_name, sku,
+          (order_id, product_id, product_name, sku, hsn_code, gst_rate, price_includes_gst,
            unit_price, quantity, line_total,
            delivery_charge_per_unit, delivery_total,
            refund_enabled_snapshot, replacement_enabled_snapshot,
            refund_days_snapshot, replacement_days_snapshot)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           orderResult.insertId,
           line.product.id,
           line.product.name,
           line.product.sku || null,
+          line.product.hsn_code || null,
+          line.product.gst_rate === null || line.product.gst_rate === undefined ? null : Number(line.product.gst_rate),
+          Number(line.product.price_includes_gst ?? 1),
           line.price,
           line.quantity,
           line.lineSubtotal,
@@ -1208,65 +1242,9 @@ router.post("/:id/cancellation-request", requireCustomer, async (req, res) => {
 
 // ================= ADMIN AUTHENTICATION =================
 
-function requireAdmin(req, res, next) {
-  const authorization = req.headers.authorization;
-
-  const bearerToken = authorization?.startsWith("Bearer ")
-    ? authorization.slice(7)
-    : null;
-
-  const cookiePart = (req.headers.cookie || "")
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("admin_session="));
-
-  let cookieToken = null;
-
-  try {
-    cookieToken = cookiePart
-      ? decodeURIComponent(
-          cookiePart.slice("admin_session=".length)
-        )
-      : null;
-  } catch {
-    return res.status(401).json({
-      message: "Invalid admin session cookie"
-    });
-  }
-
-  const token = cookieToken || bearerToken;
-
-  if (!token) {
-    return res.status(401).json({
-      message: "Admin authentication required"
-    });
-  }
-
-  try {
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET
-    );
-
-    if (!decoded.id || !decoded.username) {
-      return res.status(401).json({
-        message: "Invalid admin session"
-      });
-    }
-
-    req.admin = decoded;
-    next();
-
-  } catch {
-    return res.status(401).json({
-      message: "Invalid or expired admin session"
-    });
-  }
-}
-
 // ================= ADMIN: VIEW ALL ORDERS =================
 
-router.get("/admin/all", requireAdmin, async (req, res) => {
+router.get("/admin/all", requireAdmin, requirePermission("orders", "view"), async (req, res) => {
   try {
     const [orders] = await db.query(
       `SELECT
@@ -1321,7 +1299,7 @@ router.get("/admin/all", requireAdmin, async (req, res) => {
 
 
 // ================= ADMIN: PRODUCT RETURN MANAGEMENT =================
-router.get("/admin/returns", requireAdmin, async (req, res) => {
+router.get("/admin/returns", requireAdmin, requirePermission("returns_replacements", "view"), async (req, res) => {
   const allowed = ["requested", "under_review", "approved", "rejected", "pickup_pending", "pickup_assigned", "picked_up", "in_transit", "received_at_warehouse", "inspection_pending", "inspection_passed", "inspection_failed", "refund_pending", "refund_processing", "replacement_pending", "completed", "closed", "cancelled"];
   const status = allowed.includes(String(req.query.status || "")) ? String(req.query.status) : null;
   try {
@@ -1358,7 +1336,7 @@ router.get("/admin/returns", requireAdmin, async (req, res) => {
   }
 });
 
-router.patch("/admin/returns/:id/review", requireAdmin, async (req, res) => {
+router.patch("/admin/returns/:id/review", requireAdmin, requirePermission("returns_replacements", "edit"), async (req, res) => {
   const returnId = validId(req.params.id);
   const decision = String(req.body.decision || "").toLowerCase();
   const staffId = req.body.delivery_staff_id == null || req.body.delivery_staff_id === "" ? null : validId(req.body.delivery_staff_id);
@@ -1409,13 +1387,13 @@ router.patch("/admin/returns/:id/review", requireAdmin, async (req, res) => {
 });
 
 
-router.post("/admin/returns/:id/create-replacement", requireAdmin, async (req, res) => {
+router.post("/admin/returns/:id/create-replacement", requireAdmin, requirePermission("returns_replacements", "create"), async (req, res) => {
   return res.status(410).json({
     message: "Separate replacement orders are disabled. Manage replacement dispatch on the original order."
   });
 });
 
-router.patch("/admin/returns/:id/assign", requireAdmin, async (req, res) => {
+router.patch("/admin/returns/:id/assign", requireAdmin, requirePermission("returns_replacements", "edit"), async (req, res) => {
   const returnId = validId(req.params.id); const staffId = validId(req.body.delivery_staff_id);
   if (!returnId || !staffId) return res.status(400).json({ message: "Select a valid delivery staff member" });
   let connection;
@@ -1436,7 +1414,7 @@ router.patch("/admin/returns/:id/assign", requireAdmin, async (req, res) => {
 });
 
 // Assign replacement delivery to a delivery partner without creating another order.
-router.patch("/admin/returns/:id/assign-replacement", requireAdmin, async (req, res) => {
+router.patch("/admin/returns/:id/assign-replacement", requireAdmin, requirePermission("returns_replacements", "edit"), async (req, res) => {
   const returnId = validId(req.params.id);
   const staffId = validId(req.body.delivery_staff_id);
   if (!returnId || !staffId) {
@@ -1509,7 +1487,7 @@ router.patch("/admin/returns/:id/assign-replacement", requireAdmin, async (req, 
   }
 });
 
-router.patch("/admin/returns/:id/inspection", requireAdmin, async (req, res) => {
+router.patch("/admin/returns/:id/inspection", requireAdmin, requirePermission("returns_replacements", "edit"), async (req, res) => {
   const returnId = validId(req.params.id); const result = String(req.body.result || "").toLowerCase();
   const note = String(req.body.inspection_note || "").trim().slice(0, 2000);
   if (!returnId || !["passed", "failed"].includes(result) || !note) return res.status(400).json({ message: "Select an inspection result and enter inspection notes" });
@@ -1581,7 +1559,7 @@ router.patch("/admin/returns/:id/inspection", requireAdmin, async (req, res) => 
 // ================= ADMIN: UPDATE REPLACEMENT DISPATCH TRACKING =================
 // Tracking belongs to the existing product_return and original order. This route
 // deliberately does not insert an order, order item, or payment.
-router.patch("/admin/returns/:id/replacement-tracking", requireAdmin, async (req, res) => {
+router.patch("/admin/returns/:id/replacement-tracking", requireAdmin, requirePermission("returns_replacements", "edit"), async (req, res) => {
   const returnId = validId(req.params.id);
   const status = String(req.body.replacement_status || "").trim().toLowerCase();
   const courier = String(req.body.replacement_courier || "").trim().slice(0, 150);
@@ -1681,7 +1659,7 @@ router.patch("/admin/returns/:id/replacement-tracking", requireAdmin, async (req
   }
 });
 
-router.get("/admin/delivery-staff-report", requireAdmin, async (req, res) => {
+router.get("/admin/delivery-staff-report", requireAdmin, requirePermission("reports", "view"), async (req, res) => {
   try {
     const [staff] = await db.query(
       `SELECT id, full_name, mobile, is_active
@@ -1761,7 +1739,7 @@ const [records] = await db.query(
     return res.status(500).json({ message: "Unable to load delivery staff report." });
   }
 });
-router.get("/admin/:id", requireAdmin, async (req, res) => {
+router.get("/admin/:id", requireAdmin, requireAnyPermission([["orders", "view"], ["returns_replacements", "view"], ["refunds", "view"], ["payments_cod", "view"]]), async (req, res) => {
   const orderId = validId(req.params.id);
 
   if (!orderId) {
@@ -1891,8 +1869,157 @@ router.get("/admin/:id", requireAdmin, async (req, res) => {
 });
 
 
+
+// ================= TAX INVOICE =================
+async function loadInvoiceSource(connection, orderId) {
+  const [orders] = await connection.query(
+    `SELECT o.id, o.order_number, o.created_at, o.shipping_address,
+            o.place_of_supply, o.customer_name_snapshot, o.customer_mobile_snapshot,
+            o.subtotal, o.shipping_charge, o.total_amount, o.payment_method, o.payment_status,
+            o.order_status, c.full_name AS customer_name, c.email AS customer_email, c.mobile AS customer_mobile
+     FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
+     WHERE o.id = ? LIMIT 1`,
+    [orderId]
+  );
+  if (!orders.length) return null;
+  const [items] = await connection.query(
+    `SELECT product_name, sku, hsn_code, gst_rate, price_includes_gst,
+            unit_price, quantity, line_total, delivery_total
+     FROM order_items WHERE order_id = ? ORDER BY id`,
+    [orderId]
+  );
+  const order = orders[0];
+  return {
+    order: {
+      ...order,
+      customer_name: order.customer_name_snapshot || order.customer_name,
+      customer_mobile: order.customer_mobile_snapshot || order.customer_mobile,
+      address_name: order.customer_name_snapshot || order.customer_name,
+      address_mobile: order.customer_mobile_snapshot || order.customer_mobile,
+      customer_state: order.place_of_supply || ""
+    },
+    items
+  };
+}
+
+async function reserveInvoiceNumber(connection, date) {
+  const fy = financialYear(date);
+  await connection.query(
+    `INSERT INTO invoice_sequences (financial_year, next_number)
+     VALUES (?, 1) ON DUPLICATE KEY UPDATE financial_year = VALUES(financial_year)`,
+    [fy]
+  );
+  const [rows] = await connection.query(
+    "SELECT next_number FROM invoice_sequences WHERE financial_year = ? FOR UPDATE",
+    [fy]
+  );
+  const sequence = Number(rows[0].next_number);
+  await connection.query(
+    "UPDATE invoice_sequences SET next_number = next_number + 1 WHERE financial_year = ?",
+    [fy]
+  );
+  return `VI/${fy}/${String(sequence).padStart(5, "0")}`;
+}
+
+router.post("/admin/:id/invoice", requireAdmin, requirePermission("orders", "view"), async (req, res) => {
+  const orderId = validId(req.params.id);
+  if (!orderId) return res.status(400).json({ message: "Invalid order ID" });
+  let connection;
+  try {
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    await connection.query("SELECT id FROM orders WHERE id = ? FOR UPDATE", [orderId]);
+    const source = await loadInvoiceSource(connection, orderId);
+    if (!source) {
+      await connection.rollback();
+      return res.status(404).json({ message: "Order not found" });
+    }
+    if (!["confirmed", "processing", "packing", "ready_to_ship", "shipped", "delivered"].includes(source.order.order_status)) {
+      await connection.rollback();
+      return res.status(409).json({ message: "Invoice can be generated after order confirmation." });
+    }
+
+    const [existingRows] = await connection.query(
+      "SELECT id, invoice_number, document_status, invoice_snapshot FROM tax_invoices WHERE order_id = ? FOR UPDATE",
+      [orderId]
+    );
+    const existing = existingRows[0] || null;
+    if (existing?.document_status === "issued") {
+      const snapshot = typeof existing.invoice_snapshot === "string" ? JSON.parse(existing.invoice_snapshot) : existing.invoice_snapshot;
+      await connection.commit();
+      return res.json({ success: true, invoice: snapshot });
+    }
+
+    const seller = getSellerConfig();
+    const documentDate = new Date();
+    let snapshot = calculateInvoice({
+      order: source.order, items: source.items, seller, documentDate,
+      invoiceNumber: existing?.invoice_number || makeDraftNumber(source.order.order_number), status: "issued"
+    });
+    if (!snapshot.draft_reasons.length) {
+      const invoiceNumber = await reserveInvoiceNumber(connection, documentDate);
+      snapshot = calculateInvoice({
+        order: source.order, items: source.items, seller, documentDate,
+        invoiceNumber, status: "issued"
+      });
+    }
+    const documentStatus = snapshot.draft_reasons.length ? "draft" : "issued";
+    if (existing) {
+      await connection.query(
+        `UPDATE tax_invoices SET invoice_number = ?, document_status = ?, invoice_snapshot = ?,
+         issued_at = IF(? = 'issued', COALESCE(issued_at, NOW()), NULL), updated_at = NOW()
+         WHERE id = ?`,
+        [snapshot.invoice_number, documentStatus, JSON.stringify(snapshot), documentStatus, existing.id]
+      );
+    } else {
+      await connection.query(
+        `INSERT INTO tax_invoices (order_id, invoice_number, document_status, invoice_snapshot, issued_at)
+         VALUES (?, ?, ?, ?, IF(? = 'issued', NOW(), NULL))`,
+        [orderId, snapshot.invoice_number, documentStatus, JSON.stringify(snapshot), documentStatus]
+      );
+    }
+    await connection.commit();
+    return res.json({ success: true, invoice: snapshot });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    console.error("Tax invoice generation error:", error);
+    return res.status(500).json({ message: "Unable to generate tax invoice." });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+router.get("/:id/invoice", requireCustomer, async (req, res) => {
+  const orderId = validId(req.params.id);
+  if (!orderId) return res.status(400).json({ message: "Invalid order ID" });
+  try {
+    const [rows] = await db.query(
+      `SELECT ti.invoice_snapshot, ti.document_status
+       FROM tax_invoices ti INNER JOIN orders o ON o.id = ti.order_id
+       WHERE ti.order_id = ? AND o.customer_id = ? LIMIT 1`,
+      [orderId, req.customerId]
+    );
+    if (!rows.length) return res.status(404).json({ message: "Invoice is not available yet." });
+    if (rows[0].document_status !== "issued") {
+      const draftInvoice = typeof rows[0].invoice_snapshot === "string"
+        ? JSON.parse(rows[0].invoice_snapshot) : rows[0].invoice_snapshot;
+      return res.status(409).json({
+        code: "INVOICE_DRAFT_NOT_ISSUED",
+        message: "Your invoice is not available yet because the seller GST details and/or product HSN-GST configuration is incomplete.",
+        draft_reasons: draftInvoice?.draft_reasons || []
+      });
+    }
+    const invoice = typeof rows[0].invoice_snapshot === "string"
+      ? JSON.parse(rows[0].invoice_snapshot) : rows[0].invoice_snapshot;
+    return res.json({ success: true, invoice });
+  } catch (error) {
+    console.error("Customer invoice retrieval error:", error);
+    return res.status(500).json({ message: "Unable to load invoice." });
+  }
+});
+
 // ================= ADMIN: DELIVERY CHALLAN =================
-router.get("/admin/:id/challan", requireAdmin, async (req, res) => {
+router.get("/admin/:id/challan", requireAdmin, requirePermission("orders", "view"), async (req, res) => {
   const orderId = validId(req.params.id);
   if (!orderId) return res.status(400).json({ message: "Invalid order ID" });
 
@@ -1901,7 +2028,7 @@ router.get("/admin/:id/challan", requireAdmin, async (req, res) => {
     connection = await db.getConnection();
     await connection.beginTransaction();
     const [orders] = await connection.query(
-      "SELECT id, order_status FROM orders WHERE id = ? FOR UPDATE",
+      "SELECT id, order_status, place_of_supply FROM orders WHERE id = ? FOR UPDATE",
       [orderId]
     );
     if (!orders.length) {
@@ -1921,11 +2048,16 @@ router.get("/admin/:id/challan", requireAdmin, async (req, res) => {
     const row = rows[0];
     return res.json({
       success: true,
-      challan: {
-        challan_number: row.challan_number,
-        generated_at: row.generated_at,
-        ...((typeof row.challan_snapshot === "string" ? JSON.parse(row.challan_snapshot) : row.challan_snapshot) || {})
-      }
+      challan: (() => {
+        const snapshot = (typeof row.challan_snapshot === "string" ? JSON.parse(row.challan_snapshot) : row.challan_snapshot) || {};
+        return {
+          challan_number: row.challan_number,
+          generated_at: row.generated_at,
+          ...snapshot,
+          seller: snapshot.seller || getSellerConfig(),
+          place_of_supply: snapshot.place_of_supply || orders[0].place_of_supply || ""
+        };
+      })()
     });
   } catch (error) {
     if (connection) await connection.rollback();
@@ -1957,7 +2089,7 @@ async function connectionQueryCancellation(orderId) {
 
 // ================= ADMIN: SAVE SHIPPING QUOTE =================
 
-router.patch("/admin/:id/quote", requireAdmin, async (req, res) => {
+router.patch("/admin/:id/quote", requireAdmin, requirePermission("orders", "edit"), async (req, res) => {
   return res.status(410).json({
     message: "Shipping quotes are no longer used. Delivery charges are set on products."
   });
@@ -1968,7 +2100,7 @@ router.patch("/admin/:id/quote", requireAdmin, async (req, res) => {
 
 // ================= ADMIN: UPDATE ORDER STATUS =================
 
-router.patch("/admin/:id/status", requireAdmin, async (req, res) => {
+router.patch("/admin/:id/status", requireAdmin, requirePermission("orders", "edit"), async (req, res) => {
   const orderId = validId(req.params.id);
   const status = String(req.body.order_status || "");
   const trackingNumber = String(
@@ -2212,7 +2344,7 @@ return res.json({
 
 // ================= ADMIN: REVIEW CANCELLATION REQUEST =================
 
-router.patch("/admin/:id/cancellation", requireAdmin, async (req, res) => {
+router.patch("/admin/:id/cancellation", requireAdmin, requirePermission("orders", "edit"), async (req, res) => {
   const orderId = validId(req.params.id);
   const requestId = validId(req.body.request_id);
   const action = String(req.body.action || "").toLowerCase();

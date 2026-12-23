@@ -1,17 +1,29 @@
-process.env.TZ = "Asia/Kolkata";
+const path = require("path");
+
+// Load backend/.env before importing modules that read database or auth settings.
+require("dotenv").config({
+  path: path.resolve(__dirname, ".env")
+});
+
+process.env.TZ = process.env.TZ || "Asia/Kolkata";
+
 const express = require("express");
 const cors = require("cors");
 const multer = require("multer");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const db = require("./db");
-require("dotenv").config();
+const { requireAdmin, requirePermission, requireMasterAdmin } = require("./middleware/adminAuth");
 
 const app = express();
 
 // Allow credentialed requests only from configured frontend origins.
-const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
-  .split(",").map((origin) => origin.trim().replace(/\/$/, "")).filter(Boolean);
+const allowedOrigins = [
+  ...(process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173").split(","),
+  process.env.APP_URL || ""
+]
+  .map((origin) => origin.trim().replace(/\/$/, ""))
+  .filter(Boolean);
 
 app.use(cors({
   origin(origin, callback) {
@@ -48,14 +60,18 @@ app.post("/api/admin/login", async (req, res) => {
     }
 
     const [admins] = await db.query(
-      "SELECT id, username, password_hash FROM admins WHERE username = ?",
-      [username]
+      "SELECT id, username, password_hash, role, is_active FROM admins WHERE username = ? LIMIT 1",
+      [String(username).trim()]
     );
 
     if (!admins.length) {
       return res.status(401).json({
         message: "Invalid username or password"
       });
+    }
+
+    if (Number(admins[0].is_active) !== 1) {
+      return res.status(403).json({ message: "This admin account is inactive. Contact a Master Admin." });
     }
 
     const valid = await bcrypt.compare(password, admins[0].password_hash);
@@ -82,7 +98,7 @@ app.post("/api/admin/login", async (req, res) => {
 
     res.json({
       success: true,
-      admin: { id: admins[0].id, username: admins[0].username }
+      admin: { id: admins[0].id, username: admins[0].username, role: admins[0].role }
     });
   } catch (error) {
     console.error("Login error:", error);
@@ -92,10 +108,7 @@ app.post("/api/admin/login", async (req, res) => {
 
 // Admin session status and logout
 app.get("/api/admin/me", requireAdmin, (req, res) => {
-  res.json({
-    success: true,
-    admin: { id: req.admin.id, username: req.admin.username }
-  });
+  res.json({ success: true, admin: req.admin });
 });
 
 app.post("/api/admin/logout", (req, res) => {
@@ -108,11 +121,206 @@ app.post("/api/admin/logout", (req, res) => {
   res.json({ success: true, message: "Admin logged out" });
 });
 
+// ================= MASTER ADMIN: ADMINISTRATOR MANAGEMENT =================
+
+const ADMIN_PERMISSION_ACTIONS = ["can_view", "can_create", "can_edit", "can_delete"];
+
+function normalizePermissionRows(input) {
+  if (!Array.isArray(input)) return null;
+  const seen = new Set();
+  const rows = [];
+  for (const item of input) {
+    const moduleKey = String(item?.module_key || "").trim();
+    if (!moduleKey || seen.has(moduleKey)) return null;
+    seen.add(moduleKey);
+    const row = { module_key: moduleKey };
+    for (const action of ADMIN_PERMISSION_ACTIONS) row[action] = item[action] === true || item[action] === 1 || item[action] === "1";
+    // A user who can mutate a module must also be able to open it.
+    if (row.can_create || row.can_edit || row.can_delete) row.can_view = true;
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function saveAdminPermissions(connection, adminId, input) {
+  const rows = normalizePermissionRows(input);
+  if (!rows) throw Object.assign(new Error("Invalid or duplicate module permissions"), { status: 400 });
+  const [modules] = await connection.query("SELECT id, module_key FROM admin_modules WHERE is_active = 1");
+  const moduleIds = new Map(modules.map((module) => [module.module_key, module.id]));
+  for (const row of rows) {
+    if (!moduleIds.has(row.module_key)) throw Object.assign(new Error(`Unknown module: ${row.module_key}`), { status: 400 });
+  }
+  await connection.query("DELETE FROM admin_permissions WHERE admin_id = ?", [adminId]);
+  for (const row of rows) {
+    const hasAccess = ADMIN_PERMISSION_ACTIONS.some((action) => row[action]);
+    if (!hasAccess) continue;
+    await connection.query(
+      `INSERT INTO admin_permissions (admin_id, module_id, can_view, can_create, can_edit, can_delete)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [adminId, moduleIds.get(row.module_key), ...ADMIN_PERMISSION_ACTIONS.map((action) => row[action] ? 1 : 0)]
+    );
+  }
+}
+
+async function writeAdminManagementAudit(req, action, target, description, details = null) {
+  try {
+    await db.query(
+      `INSERT INTO audit_logs
+       (module, entity_type, entity_id, entity_label, action, actor_type, actor_id, actor_name, description, new_values, metadata, ip_address, user_agent)
+       VALUES ('admin_management', 'admin', ?, ?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?)`,
+      [String(target.id), target.username || null, action, String(req.admin.id), req.admin.username,
+       description, details ? JSON.stringify(details) : null, JSON.stringify({ role: target.role || "admin" }),
+       String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].slice(0, 45) || null,
+       String(req.headers["user-agent"] || "").slice(0, 500) || null]
+    );
+  } catch (error) {
+    console.error("Admin management audit failed:", error.message);
+  }
+}
+
+app.get("/api/admin/modules", requireAdmin, requireMasterAdmin, async (req, res) => {
+  try {
+    const [modules] = await db.query(
+      "SELECT module_key, module_name FROM admin_modules WHERE is_active = 1 ORDER BY id ASC"
+    );
+    return res.json({ success: true, modules });
+  } catch (error) {
+    console.error("Load admin modules error:", error);
+    return res.status(500).json({ message: "Unable to load admin modules" });
+  }
+});
+
+app.get("/api/admin/admins", requireAdmin, requireMasterAdmin, async (req, res) => {
+  try {
+    const [admins] = await db.query(
+      "SELECT id, username, role, is_active, created_by, created_at, updated_at FROM admins ORDER BY id ASC"
+    );
+    const [permissionRows] = await db.query(
+      `SELECT p.admin_id, m.module_key, p.can_view, p.can_create, p.can_edit, p.can_delete
+       FROM admin_permissions p INNER JOIN admin_modules m ON m.id = p.module_id
+       ORDER BY m.id ASC`
+    );
+    const grouped = {};
+    for (const row of permissionRows) {
+      grouped[row.admin_id] ||= [];
+      grouped[row.admin_id].push({
+        module_key: row.module_key,
+        can_view: Number(row.can_view) === 1,
+        can_create: Number(row.can_create) === 1,
+        can_edit: Number(row.can_edit) === 1,
+        can_delete: Number(row.can_delete) === 1
+      });
+    }
+    return res.json({ success: true, admins: admins.map((admin) => ({ ...admin, is_active: Number(admin.is_active) === 1, permissions: grouped[admin.id] || [] })) });
+  } catch (error) {
+    console.error("Load administrators error:", error);
+    return res.status(500).json({ message: "Unable to load administrators" });
+  }
+});
+
+app.post("/api/admin/admins", requireAdmin, requireMasterAdmin, async (req, res) => {
+  const username = String(req.body.username || "").trim();
+  const password = String(req.body.password || "");
+  if (!/^[a-zA-Z0-9._@-]{3,80}$/.test(username)) return res.status(400).json({ message: "Username must be 3–80 characters and may contain letters, numbers, dot, underscore, @ or hyphen." });
+  if (password.length < 12) return res.status(400).json({ message: "Password must contain at least 12 characters." });
+  if (!Array.isArray(req.body.permissions)) return res.status(400).json({ message: "Select module permissions for this admin." });
+
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const passwordHash = await bcrypt.hash(password, 12);
+    const [result] = await connection.query(
+      "INSERT INTO admins (username, password_hash, role, created_by, is_active) VALUES (?, ?, 'admin', ?, 1)",
+      [username, passwordHash, req.admin.id]
+    );
+    await saveAdminPermissions(connection, result.insertId, req.body.permissions);
+    await connection.commit();
+    await writeAdminManagementAudit(req, "created", { id: result.insertId, username, role: "admin" }, `Created Normal Admin ${username}`, { permissions: normalizePermissionRows(req.body.permissions) });
+    return res.status(201).json({ success: true, admin: { id: result.insertId, username, role: "admin", is_active: true }, message: "Normal Admin created successfully." });
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "This username already exists." });
+    console.error("Create administrator error:", error);
+    return res.status(error.status || 500).json({ message: error.message || "Unable to create administrator" });
+  } finally {
+    connection.release();
+  }
+});
+
+app.patch("/api/admin/admins/:id", requireAdmin, requireMasterAdmin, async (req, res) => {
+  const targetId = Number(req.params.id);
+  if (!Number.isSafeInteger(targetId) || targetId <= 0) return res.status(400).json({ message: "Invalid admin ID" });
+  if (targetId === Number(req.admin.id)) return res.status(400).json({ message: "You cannot change your own administrator account here." });
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.query("SELECT id, username, role, is_active FROM admins WHERE id = ? FOR UPDATE", [targetId]);
+    if (!rows.length) { await connection.rollback(); return res.status(404).json({ message: "Admin not found" }); }
+    const target = rows[0];
+    if (target.role === "master") { await connection.rollback(); return res.status(403).json({ message: "Master Admin accounts cannot be changed through this screen." }); }
+
+    const updates = [];
+    const values = [];
+    if (req.body.username !== undefined) {
+      const username = String(req.body.username || "").trim();
+      if (!/^[a-zA-Z0-9._@-]{3,80}$/.test(username)) { await connection.rollback(); return res.status(400).json({ message: "Invalid username." }); }
+      updates.push("username = ?"); values.push(username); target.username = username;
+    }
+    if (req.body.password !== undefined && String(req.body.password)) {
+      const password = String(req.body.password);
+      if (password.length < 12) { await connection.rollback(); return res.status(400).json({ message: "Password must contain at least 12 characters." }); }
+      updates.push("password_hash = ?"); values.push(await bcrypt.hash(password, 12));
+    }
+    if (req.body.is_active !== undefined) {
+      if (![true, false, 0, 1].includes(req.body.is_active)) {
+        await connection.rollback();
+        return res.status(400).json({ message: "Invalid active status." });
+      }
+      updates.push("is_active = ?"); values.push(req.body.is_active ? 1 : 0);
+      target.is_active = req.body.is_active ? 1 : 0;
+    }
+    if (updates.length) await connection.query(`UPDATE admins SET ${updates.join(", ")} WHERE id = ?`, [...values, targetId]);
+    if (req.body.permissions !== undefined) await saveAdminPermissions(connection, targetId, req.body.permissions);
+    await connection.commit();
+    await writeAdminManagementAudit(req, "updated", target, `Updated Normal Admin ${target.username}`, {
+      is_active: target.is_active === undefined ? undefined : Number(target.is_active) === 1,
+      permissions: req.body.permissions === undefined ? undefined : normalizePermissionRows(req.body.permissions),
+      username_changed: req.body.username !== undefined,
+      password_changed: Boolean(req.body.password)
+    });
+    return res.json({ success: true, message: "Admin updated successfully." });
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "This username already exists." });
+    console.error("Update administrator error:", error);
+    return res.status(error.status || 500).json({ message: error.message || "Unable to update administrator" });
+  } finally {
+    connection.release();
+  }
+});
+
+app.delete("/api/admin/admins/:id", requireAdmin, requireMasterAdmin, async (req, res) => {
+  const targetId = Number(req.params.id);
+  if (!Number.isSafeInteger(targetId) || targetId <= 0) return res.status(400).json({ message: "Invalid admin ID" });
+  if (targetId === Number(req.admin.id)) return res.status(400).json({ message: "You cannot deactivate your own account." });
+  try {
+    const [rows] = await db.query("SELECT id, username, role FROM admins WHERE id = ? LIMIT 1", [targetId]);
+    if (!rows.length) return res.status(404).json({ message: "Admin not found" });
+    if (rows[0].role === "master") return res.status(403).json({ message: "Master Admin accounts cannot be deactivated." });
+    await db.query("UPDATE admins SET is_active = 0 WHERE id = ?", [targetId]);
+    await writeAdminManagementAudit(req, "deactivated", rows[0], `Deactivated Normal Admin ${rows[0].username}`, { is_active: false });
+    return res.json({ success: true, message: "Admin deactivated. Their active sessions will stop working immediately." });
+  } catch (error) {
+    console.error("Deactivate administrator error:", error);
+    return res.status(500).json({ message: "Unable to deactivate administrator" });
+  }
+});
+
 // ================= IMAGE UPLOAD =================
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 },
+  limits: { fileSize: 2 * 1024 * 1024, files: 4 },
   fileFilter: (req, file, cb) => {
     const allowed = ["image/jpeg", "image/png", "image/webp"];
 
@@ -124,52 +332,9 @@ const upload = multer({
   }
 });
 
-// ================= ADMIN AUTHENTICATION =================
-
-function requireAdmin(req, res, next) {
-  const authorization = req.headers.authorization;
-  const bearerToken = authorization?.startsWith("Bearer ")
-    ? authorization.slice(7)
-    : null;
-  const cookiePart = (req.headers.cookie || "")
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("admin_session="));
-  const cookieToken = cookiePart
-    ? decodeURIComponent(cookiePart.slice("admin_session=".length))
-    : null;
-  const token = cookieToken || bearerToken;
-
-  if (!token) {
-    return res.status(401).json({
-      message: "Admin authentication required"
-    });
-  }
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    if (!decoded.id || !decoded.username) {
-      return res.status(401).json({
-        message: "Invalid admin token"
-      });
-    }
-
-    req.admin = decoded;
-    next();
-  } catch (error) {
-    return res.status(401).json({
-      message: "Invalid or expired admin session"
-    });
-  }
-}
-
-
-
-
 // ================= CENTRAL AUDIT LOGS =================
 // Supports module, action, actor/actor_type, date range and free-text filters.
-app.get("/api/admin/audit-logs", requireAdmin, async (req, res) => {
+app.get("/api/admin/audit-logs", requireAdmin, requirePermission("audit_logs", "view"), async (req, res) => {
   try {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
@@ -268,7 +433,7 @@ app.get("/api/admin/audit-logs", requireAdmin, async (req, res) => {
 
 // ================= ADMIN NOTIFICATIONS =================
 
-app.get("/api/admin/notifications", requireAdmin, async (req, res) => {
+app.get("/api/admin/notifications", requireAdmin, requirePermission("notifications", "view"), async (req, res) => {
   try {
     const [notifications] = await db.query(
       `SELECT id, event_type, title, message, reference_type, reference_id,
@@ -292,7 +457,7 @@ app.get("/api/admin/notifications", requireAdmin, async (req, res) => {
   }
 });
 
-app.patch("/api/admin/notifications/:id/read", requireAdmin, async (req, res) => {
+app.patch("/api/admin/notifications/:id/read", requireAdmin, requirePermission("notifications", "view"), async (req, res) => {
   const notificationId = Number(req.params.id);
   if (!Number.isSafeInteger(notificationId) || notificationId <= 0) {
     return res.status(400).json({ message: "Invalid notification ID" });
@@ -312,7 +477,7 @@ app.patch("/api/admin/notifications/:id/read", requireAdmin, async (req, res) =>
   }
 });
 
-app.patch("/api/admin/notifications/read-all", requireAdmin, async (req, res) => {
+app.patch("/api/admin/notifications/read-all", requireAdmin, requirePermission("notifications", "view"), async (req, res) => {
   try {
     await db.query(
       `UPDATE admin_notifications
@@ -381,7 +546,7 @@ function normalizeSections(value) {
 
 // ================= DATABASE TEST =================
 
-app.get("/api/test-db", async (req, res) => {
+app.get("/api/test-db", requireAdmin, requirePermission("settings", "view"), async (req, res) => {
   try {
     const [rows] = await db.query("SELECT DATABASE() AS db");
 
@@ -426,7 +591,7 @@ app.get("/api/spec-templates", async (req, res) => {
 });
 
 // Save template
-app.post("/api/spec-templates", requireAdmin, async (req, res) => {
+app.post("/api/spec-templates", requireAdmin, requirePermission("products", "create"), async (req, res) => {
   try {
     const { name, category, description } = req.body;
     const sections = normalizeSections(req.body.sections);
@@ -470,7 +635,7 @@ app.post("/api/spec-templates", requireAdmin, async (req, res) => {
 });
 
 // Delete template
-app.delete("/api/spec-templates/:id", requireAdmin, async (req, res) => {
+app.delete("/api/spec-templates/:id", requireAdmin, requirePermission("products", "delete"), async (req, res) => {
   try {
     const [result] = await db.query(
       "DELETE FROM product_spec_templates WHERE id = ?",
@@ -503,7 +668,7 @@ app.get("/api/products", async (req, res) => {
   try {
     const [products] = await db.query(`
       SELECT id, name, description, price, image_type, created_at,
-             category, brand, model, sku, mrp, stock_quantity, delivery_charge,
+             category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
              warranty, specifications, refund_enabled, replacement_enabled,
              refund_days, replacement_days
       FROM products
@@ -524,11 +689,11 @@ app.get("/api/products", async (req, res) => {
 });
 
 // Admin catalogue: includes both published and unpublished products.
-app.get("/api/admin/products", requireAdmin, async (req, res) => {
+app.get("/api/admin/products", requireAdmin, requirePermission("products", "view"), async (req, res) => {
   try {
     const [products] = await db.query(`
       SELECT id, name, description, price, image_type, created_at,
-             category, brand, model, sku, mrp, stock_quantity, delivery_charge,
+             category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
              warranty, specifications, refund_enabled, replacement_enabled,
              refund_days, replacement_days, is_published
       FROM products
@@ -552,7 +717,7 @@ app.get("/api/products/:id", async (req, res) => {
   try {
     const [rows] = await db.query(
       `SELECT id, name, description, price, image_type, created_at,
-              category, brand, model, sku, mrp, stock_quantity, delivery_charge,
+              category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
               warranty, specifications, refund_enabled, replacement_enabled,
               refund_days, replacement_days
        FROM products
@@ -604,7 +769,7 @@ app.get("/api/products/:id/image", async (req, res) => {
 });
 
 // Admin product image: allows administrators to preview unpublished products.
-app.get("/api/admin/products/:id/image", requireAdmin, async (req, res) => {
+app.get("/api/admin/products/:id/image", requireAdmin, requirePermission("products", "view"), async (req, res) => {
   try {
     const [rows] = await db.query(
       "SELECT image_data, image_type FROM products WHERE id = ?",
@@ -622,12 +787,177 @@ app.get("/api/admin/products/:id/image", requireAdmin, async (req, res) => {
   }
 });
 
+// Product image gallery. Public access is limited to published products.
+app.get("/api/products/:id/images", async (req, res) => {
+  try {
+    const [products] = await db.query(
+      "SELECT id, image_data, image_type FROM products WHERE id = ? AND is_published = 1",
+      [req.params.id]
+    );
+    if (!products.length) return res.status(404).json({ message: "Product not found" });
+
+    const [images] = await db.query(
+      "SELECT id, display_order FROM product_images WHERE product_id = ? ORDER BY display_order ASC",
+      [req.params.id]
+    );
+
+    // Compatibility for older products whose image has not yet been migrated.
+    if (!images.length && products[0].image_data) {
+      return res.json({ images: [{ id: "legacy", display_order: 1, legacy: true }] });
+    }
+    return res.json({ images });
+  } catch (error) {
+    console.error("Product gallery error:", error);
+    return res.status(500).json({ message: "Unable to load product images" });
+  }
+});
+
+app.get("/api/products/:id/images/:imageId", async (req, res) => {
+  try {
+    if (req.params.imageId === "legacy") {
+      const [rows] = await db.query(
+        "SELECT image_data, image_type FROM products WHERE id = ? AND is_published = 1",
+        [req.params.id]
+      );
+      if (!rows.length || !rows[0].image_data) return res.status(404).send("Image not found");
+      res.setHeader("Content-Type", rows[0].image_type);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      return res.send(rows[0].image_data);
+    }
+
+    const [rows] = await db.query(
+      `SELECT pi.image_data, pi.image_type
+       FROM product_images pi
+       INNER JOIN products p ON p.id = pi.product_id
+       WHERE pi.id = ? AND pi.product_id = ? AND p.is_published = 1`,
+      [req.params.imageId, req.params.id]
+    );
+    if (!rows.length) return res.status(404).send("Image not found");
+    res.setHeader("Content-Type", rows[0].image_type);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    return res.send(rows[0].image_data);
+  } catch (error) {
+    console.error("Product gallery image error:", error);
+    return res.status(500).send("Image loading failed");
+  }
+});
+
+// Admin can preview gallery images for drafts too.
+app.get("/api/admin/products/:id/images", requireAdmin, requirePermission("products", "view"), async (req, res) => {
+  try {
+    const [products] = await db.query(
+      "SELECT id, image_data FROM products WHERE id = ?",
+      [req.params.id]
+    );
+    if (!products.length) return res.status(404).json({ message: "Product not found" });
+    const [images] = await db.query(
+      "SELECT id, display_order FROM product_images WHERE product_id = ? ORDER BY display_order ASC",
+      [req.params.id]
+    );
+    if (!images.length && products[0].image_data) {
+      return res.json({ images: [{ id: "legacy", display_order: 1, legacy: true }] });
+    }
+    return res.json({ images });
+  } catch (error) {
+    console.error("Admin product gallery error:", error);
+    return res.status(500).json({ message: "Unable to load product images" });
+  }
+});
+
+app.get("/api/admin/products/:id/images/:imageId", requireAdmin, requirePermission("products", "view"), async (req, res) => {
+  try {
+    if (req.params.imageId === "legacy") {
+      const [rows] = await db.query(
+        "SELECT image_data, image_type FROM products WHERE id = ?",
+        [req.params.id]
+      );
+      if (!rows.length || !rows[0].image_data) return res.status(404).send("Image not found");
+      res.setHeader("Content-Type", rows[0].image_type);
+      return res.send(rows[0].image_data);
+    }
+    const [rows] = await db.query(
+      "SELECT image_data, image_type FROM product_images WHERE id = ? AND product_id = ?",
+      [req.params.imageId, req.params.id]
+    );
+    if (!rows.length) return res.status(404).send("Image not found");
+    res.setHeader("Content-Type", rows[0].image_type);
+    return res.send(rows[0].image_data);
+  } catch (error) {
+    console.error("Admin gallery image error:", error);
+    return res.status(500).send("Image loading failed");
+  }
+});
+
+// Append images without replacing the existing gallery.
+app.post("/api/products/:id/images", requireAdmin, requirePermission("products", "edit"), upload.array("images", 4), async (req, res) => {
+  const productId = Number(req.params.id);
+  const images = req.files || [];
+  if (!Number.isInteger(productId) || productId <= 0) {
+    return res.status(400).json({ message: "Invalid product ID" });
+  }
+  if (!images.length) return res.status(400).json({ message: "Select at least one image" });
+
+  let connection;
+  try {
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [products] = await connection.query(
+      "SELECT id, image_data FROM products WHERE id = ? FOR UPDATE",
+      [productId]
+    );
+    if (!products.length) {
+      await connection.rollback();
+      return res.status(404).json({ message: "Product not found" });
+    }
+
+    const [countRows] = await connection.query(
+      "SELECT COUNT(*) AS total, COALESCE(MAX(display_order), 0) AS max_order FROM product_images WHERE product_id = ?",
+      [productId]
+    );
+    const existingCount = Number(countRows[0].total);
+    const legacyCount = existingCount === 0 && products[0].image_data ? 1 : 0;
+    if (existingCount + legacyCount + images.length > 4) {
+      await connection.rollback();
+      return res.status(400).json({
+        message: `Maximum four images allowed. You can add ${Math.max(0, 4 - existingCount - legacyCount)} more.`
+      });
+    }
+
+    let order = Number(countRows[0].max_order) + 1;
+    for (const file of images) {
+      await connection.query(
+        "INSERT INTO product_images (product_id, image_data, image_type, display_order) VALUES (?, ?, ?, ?)",
+        [productId, file.buffer, file.mimetype, order++]
+      );
+    }
+
+    // If the product had no legacy primary image, keep the first new image as the
+    // compatibility image used by existing product cards and older clients.
+    if (!products[0].image_data && existingCount === 0) {
+      await connection.query(
+        "UPDATE products SET image_data = ?, image_type = ? WHERE id = ?",
+        [images[0].buffer, images[0].mimetype, productId]
+      );
+    }
+
+    await connection.commit();
+    return res.json({ success: true, message: "Images added successfully" });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    console.error("Add product gallery images error:", error);
+    return res.status(500).json({ message: "Unable to add product images" });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
 // Add product
-app.post("/api/products", requireAdmin, upload.single("image"), async (req, res) => {
+app.post("/api/products", requireAdmin, requirePermission("products", "create"), upload.array("images", 4), async (req, res) => {
   try {
     const {
       name, description, price, category, brand, model, sku,
-      mrp, stock_quantity, warranty, delivery_charge,
+      mrp, stock_quantity, warranty, delivery_charge, hsn_code, gst_rate, price_includes_gst,
       refund_enabled, replacement_enabled, refund_days, replacement_days
     } = req.body;
 
@@ -639,12 +969,6 @@ app.post("/api/products", requireAdmin, upload.single("image"), async (req, res)
     ) {
       return res.status(400).json({
         message: "Valid product name and price are required"
-      });
-    }
-
-    if (!req.file) {
-      return res.status(400).json({
-        message: "Product image is required"
       });
     }
 
@@ -685,6 +1009,13 @@ app.post("/api/products", requireAdmin, upload.single("image"), async (req, res)
       });
     }
 
+    const gstRateValue = gst_rate === "" || gst_rate == null ? null : Number(gst_rate);
+    if (gstRateValue !== null && (!Number.isFinite(gstRateValue) || gstRateValue < 0 || gstRateValue > 40)) {
+      return res.status(400).json({ message: "GST rate must be between 0 and 40." });
+    }
+    const hsnCodeValue = String(hsn_code || "").trim() || null;
+    const priceIncludesGstValue = ["0", "false", "no"].includes(String(price_includes_gst).toLowerCase()) ? 0 : 1;
+
     const refundEnabledValue = ["1", "true", "on"].includes(String(refund_enabled).toLowerCase()) ? 1 : 0;
     const replacementEnabledValue = ["1", "true", "on"].includes(String(replacement_enabled).toLowerCase()) ? 1 : 0;
     const refundDaysValue = Number.parseInt(refund_days || "7", 10);
@@ -694,40 +1025,62 @@ app.post("/api/products", requireAdmin, upload.single("image"), async (req, res)
       return res.status(400).json({ message: "Refund and replacement periods must be between 0 and 365 days." });
     }
 
-    const [result] = await db.query(
-      `INSERT INTO products
-       (name, description, price, image_data, image_type,
-        category, brand, model, sku, mrp, stock_quantity, delivery_charge,
-        warranty, specifications, refund_enabled, replacement_enabled,
-        refund_days, replacement_days)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        name.trim(),
-        description || "",
-        Number(price),
-        req.file.buffer,
-        req.file.mimetype,
-        category || null,
-        brand || null,
-        model || null,
-        sku || null,
-        mrpValue,
-        stockValue,
-        deliveryChargeValue,
-        warranty || null,
-        JSON.stringify({ sections }),
-        refundEnabledValue,
-        replacementEnabledValue,
-        refundDaysValue,
-        replacementDaysValue
-      ]
-    );
+    const images = req.files || [];
+    const isJsonBulkImport = req.body.import_mode === "json_bulk";
 
-    res.status(201).json({
-      success: true,
-      message: "Product added successfully",
-      id: result.insertId
-    });
+    // Manual product creation requires at least one image.
+    // JSON bulk imports may create image-less Draft products for later completion.
+    if (!isJsonBulkImport && images.length < 1) {
+      return res.status(400).json({
+        message: "Please upload at least one product image when creating a product manually."
+      });
+    }
+    if (images.length > 4) {
+      return res.status(400).json({ message: "Maximum four product images are allowed" });
+    }
+    const firstImage = images[0] || null;
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [result] = await connection.query(
+        `INSERT INTO products
+         (name, description, price, image_data, image_type,
+          category, brand, model, sku, hsn_code, gst_rate, price_includes_gst,
+          mrp, stock_quantity, delivery_charge, warranty, specifications,
+          refund_enabled, replacement_enabled, refund_days, replacement_days, is_published)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        [
+          name.trim(), description || "", Number(price),
+          firstImage ? firstImage.buffer : null,
+          firstImage ? firstImage.mimetype : null,
+          category || null, brand || null, model || null, sku || null,
+          hsnCodeValue, gstRateValue, priceIncludesGstValue,
+          mrpValue, stockValue, deliveryChargeValue, warranty || null,
+          JSON.stringify({ sections }), refundEnabledValue, replacementEnabledValue,
+          refundDaysValue, replacementDaysValue
+        ]
+      );
+
+      for (let index = 0; index < images.length; index++) {
+        await connection.query(
+          "INSERT INTO product_images (product_id, image_data, image_type, display_order) VALUES (?, ?, ?, ?)",
+          [result.insertId, images[index].buffer, images[index].mimetype, index + 1]
+        );
+      }
+      await connection.commit();
+      return res.status(201).json({
+        success: true,
+        message: "Product saved as Draft",
+        id: result.insertId,
+        is_published: 0,
+        image_count: images.length
+      });
+    } catch (transactionError) {
+      await connection.rollback();
+      throw transactionError;
+    } finally {
+      connection.release();
+    }
   } catch (error) {
     console.error("Add product error:", error);
 
@@ -741,11 +1094,11 @@ app.post("/api/products", requireAdmin, upload.single("image"), async (req, res)
 
 // Image is optional. If no new image is uploaded,
 // the existing product image remains unchanged.
-app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, res) => {
+app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit"), upload.single("image"), async (req, res) => {
   try {
     const {
       name, description, price, category, brand, model, sku,
-      mrp, stock_quantity, warranty, delivery_charge,
+      mrp, stock_quantity, warranty, delivery_charge, hsn_code, gst_rate, price_includes_gst,
       refund_enabled, replacement_enabled, refund_days, replacement_days
     } = req.body;
 
@@ -796,6 +1149,13 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
         message: "Delivery charge must be a valid non-negative amount"
       });
     }
+
+    const gstRateValue = gst_rate === "" || gst_rate == null ? null : Number(gst_rate);
+    if (gstRateValue !== null && (!Number.isFinite(gstRateValue) || gstRateValue < 0 || gstRateValue > 40)) {
+      return res.status(400).json({ message: "GST rate must be between 0 and 40." });
+    }
+    const hsnCodeValue = String(hsn_code || "").trim() || null;
+    const priceIncludesGstValue = ["0", "false", "no"].includes(String(price_includes_gst).toLowerCase()) ? 0 : 1;
 
     const refundEnabledValue = ["1", "true", "on"].includes(String(refund_enabled).toLowerCase()) ? 1 : 0;
     const replacementEnabledValue = ["1", "true", "on"].includes(String(replacement_enabled).toLowerCase()) ? 1 : 0;
@@ -825,6 +1185,9 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
       brand || null,
       model || null,
       sku || null,
+      hsnCodeValue,
+      gstRateValue,
+      priceIncludesGstValue,
       mrpValue,
       stockValue,
       deliveryChargeValue,
@@ -844,6 +1207,9 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
       brand = ?,
       model = ?,
       sku = ?,
+      hsn_code = ?,
+      gst_rate = ?,
+      price_includes_gst = ?,
       mrp = ?,
       stock_quantity = ?,
       delivery_charge = ?,
@@ -879,22 +1245,55 @@ app.put("/api/products/:id", requireAdmin, upload.single("image"), async (req, r
 
 // ================= PUBLISH / UNPUBLISH PRODUCT =================
 
-app.patch("/api/products/:id/publish", requireAdmin, async (req, res) => {
+app.patch("/api/products/:id/publish", requireAdmin, requirePermission("products", "edit"), async (req, res) => {
   const rawStatus = req.body.is_published;
   if (![true, false, 0, 1].includes(rawStatus)) {
     return res.status(400).json({ message: "Invalid publish status" });
   }
 
   try {
-    const [result] = await db.query(
-      "UPDATE products SET is_published = ? WHERE id = ?",
-      [rawStatus ? 1 : 0, req.params.id]
+    const [rows] = await db.query(
+      "SELECT id, name, description, price, category, brand, image_data, specifications FROM products WHERE id = ?",
+      [req.params.id]
     );
+    if (!rows.length) return res.status(404).json({ message: "Product not found" });
 
-    if (!result.affectedRows) {
-      return res.status(404).json({ message: "Product not found" });
+    if (rawStatus === true || rawStatus === 1) {
+      const product = rows[0];
+      const [counts] = await db.query(
+        "SELECT COUNT(*) AS total FROM product_images WHERE product_id = ?",
+        [req.params.id]
+      );
+      const hasImage = Number(counts[0].total) > 0 || Boolean(product.image_data);
+      const missingFields = [];
+      if (!String(product.name || "").trim()) missingFields.push("Name");
+      if (!String(product.description || "").trim()) missingFields.push("Description");
+      if (!String(product.category || "").trim()) missingFields.push("Category");
+      if (!String(product.brand || "").trim()) missingFields.push("Brand");
+      if (!Number.isFinite(Number(product.price)) || Number(product.price) <= 0) missingFields.push("Price");
+      const specificationData = parseJson(product.specifications, { sections: [] });
+      const specificationSections = Array.isArray(specificationData)
+        ? specificationData
+        : (specificationData.sections || []);
+      const hasSpecifications = specificationSections.some((section) =>
+        String(section.title || "").trim() &&
+        Array.isArray(section.fields) &&
+        section.fields.some((field) => String(field.label || "").trim() && String(field.value ?? "").trim())
+      );
+      if (!hasSpecifications) missingFields.push("Product specifications");
+      if (!hasImage) missingFields.push("At least one product image");
+
+      if (missingFields.length) {
+        return res.status(400).json({
+          message: "Complete the required product details before publishing.",
+          missingFields
+        });
+      }
     }
 
+    await db.query("UPDATE products SET is_published = ? WHERE id = ?", [
+      rawStatus ? 1 : 0, req.params.id
+    ]);
     return res.json({
       success: true,
       is_published: rawStatus ? 1 : 0,
@@ -908,7 +1307,7 @@ app.patch("/api/products/:id/publish", requireAdmin, async (req, res) => {
 
 // ================= DELETE PRODUCT =================
 
-app.delete("/api/products/:id", requireAdmin, async (req, res) => {
+app.delete("/api/products/:id", requireAdmin, requirePermission("products", "delete"), async (req, res) => {
   try {
     const [result] = await db.query(
       "DELETE FROM products WHERE id = ?",
@@ -934,21 +1333,48 @@ app.delete("/api/products/:id", requireAdmin, async (req, res) => {
   }
 });
 
-// ================= ERROR HANDLER =================
+// ================= FRONTEND HOSTING =================
 
-app.use((err, req, res, next) => {
-  console.error("API error:", err.message);
+const frontendPath = "/home/u839095960/domains/peppy-sienna-eel-87.hostingersite.com/public_html";
 
-  res.status(400).json({
-    message: err.message || "Request failed"
+app.use(express.static(frontendPath));
+
+app.use("/api", (req, res) => {
+  res.status(404).json({
+    message: "API endpoint not found"
   });
 });
 
-// ================= START SERVER =================
+app.get(/.*/, (req, res, next) => {
+  res.sendFile(
+    path.join(frontendPath, "index.html"),
+    (error) => {
+      if (error) next(error);
+    }
+  );
+});
+// ================= ERROR HANDLER =================
+
+app.use((err, req, res, next) => {
+  console.error("Application error:", err);
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  const statusCode = Number.isInteger(err.status) ? err.status : 500;
+  const message = process.env.NODE_ENV === "production"
+    ? "Request failed"
+    : (err.message || "Request failed");
+
+  return res.status(statusCode).json({ message });
+});
+
 // ================= START SERVER =================
 
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Backend running on port ${PORT}`);
+  console.log(`Application running on port ${PORT}`);
+  console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
 });
