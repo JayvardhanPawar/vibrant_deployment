@@ -1054,7 +1054,6 @@ export default function Navbar({ admin = false }) {
               <div className="nav-dropdown-menu">
                 <Link to="/products?category=Printers" onClick={closeMobileMenu}>All Printers</Link>
                 <Link to="/products?category=Printers&technology=laser" onClick={closeMobileMenu}>Laser Printers</Link>
-                <Link to="/products?category=Printers&technology=inkjet" onClick={closeMobileMenu}>Inkjet Printers</Link>
                 <Link to="/products?category=Printers&technology=barcode" onClick={closeMobileMenu}>Barcode Printers</Link>
                 <Link to="/products?category=Printers&functionType=multi" onClick={closeMobileMenu}>Multifunction Printers</Link>
                 <Link to="/products?category=Printers&printerType=mono" onClick={closeMobileMenu}>Monochrome Printers</Link>
@@ -1066,10 +1065,6 @@ export default function Navbar({ admin = false }) {
 
             <Link to="/products?category=Toner%20Cartridges" onClick={closeMobileMenu}>
               Toner Cartridges
-            </Link>
-
-            <Link to="/products?category=Ink%20Cartridges" onClick={closeMobileMenu}>
-              Ink Cartridges
             </Link>
 
             <Link to="/products?category=Printer%20Accessories" onClick={closeMobileMenu}>
@@ -1142,7 +1137,7 @@ export default function Navbar({ admin = false }) {
 
           <Link to="/products?category=Printers" onClick={closeMobileMenu}>All Printers</Link>
           <Link to="/products?category=Printers&technology=laser" onClick={closeMobileMenu}>Laser Printers</Link>
-          <Link to="/products?category=Printers&technology=inkjet" onClick={closeMobileMenu}>Inkjet Printers</Link>
+          
           <Link to="/products?category=Printers&technology=barcode" onClick={closeMobileMenu}>Barcode Printers</Link>
           <Link to="/products?category=Printers&functionType=multi" onClick={closeMobileMenu}>Multifunction Printers</Link>
           <Link to="/products?category=Toner%20Cartridges" onClick={closeMobileMenu}>Toner Cartridges</Link>
@@ -1150,7 +1145,7 @@ export default function Navbar({ admin = false }) {
           <Link to="/products?category=Drum%20Units" onClick={closeMobileMenu}>Drum Units</Link>
           <Link to="/products?category=Printer%20Parts" onClick={closeMobileMenu}>Printer Parts</Link>
           <Link to="/products?category=Printer%20Accessories" onClick={closeMobileMenu}>Printer Accessories</Link>
-          <Link to="/products?category=Labels%20%26%20Ribbons" onClick={closeMobileMenu}>Labels & Ribbons</Link>
+          
 
           <Link
             to="/products?view=brands"
