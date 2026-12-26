@@ -1141,7 +1141,6 @@ export default function Navbar({ admin = false }) {
           <Link to="/products?category=Printers&technology=barcode" onClick={closeMobileMenu}>Barcode Printers</Link>
           <Link to="/products?category=Printers&functionType=multi" onClick={closeMobileMenu}>Multifunction Printers</Link>
           <Link to="/products?category=Toner%20Cartridges" onClick={closeMobileMenu}>Toner Cartridges</Link>
-          <Link to="/products?category=Ink%20Cartridges" onClick={closeMobileMenu}>Ink Cartridges</Link>
           <Link to="/products?category=Drum%20Units" onClick={closeMobileMenu}>Drum Units</Link>
           <Link to="/products?category=Printer%20Parts" onClick={closeMobileMenu}>Printer Parts</Link>
           <Link to="/products?category=Printer%20Accessories" onClick={closeMobileMenu}>Printer Accessories</Link>
@@ -1179,13 +1178,13 @@ export default function Navbar({ admin = false }) {
             </>
           )}
 
-          <Link to="/delivery/login" onClick={closeMobileMenu}>
+          {/* <Link to="/delivery/login" onClick={closeMobileMenu}>
             <Package size={17} /> Delivery Login
           </Link>
 
           <Link to="/admin/login" onClick={closeMobileMenu}>
             <ShieldCheck size={16} /> Admin Login
-          </Link>
+          </Link> */}
         </div>
       )}
     </header>

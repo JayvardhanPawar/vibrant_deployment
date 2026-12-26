@@ -1,17 +1,48 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, RefreshCw, History, ChevronLeft, ChevronRight, X, Eye, AlertCircle, SlidersHorizontal } from "lucide-react";
 import Navbar from "../components/Navbar";
 import { apiRequest } from "../services/api";
 
 const pageSizes = [25, 50, 75, 100];
-const emptyFilters = { module: "", action: "", actor_type: "", from: "", to: "", search: "" };
-const filterNames = { module: "Module", action: "Action", actor_type: "Actor", from: "From", to: "To", search: "Search" };
+const emptyFilters = { module: "", action: "", actor_type: "", entity_type: "", entity_id: "", from: "", to: "", search: "" };
+const filterNames = { module: "Module", action: "Action", actor_type: "Actor", entity_type: "Record type", entity_id: "Record ID", from: "From", to: "To", search: "Search" };
 const pretty = (value) => { if (value == null || value === "") return "—"; try { return typeof value === "string" ? JSON.stringify(JSON.parse(value), null, 2) : JSON.stringify(value, null, 2); } catch { return String(value); } };
 const dateText = (value) => value ? new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—";
 const dayText = (value) => value ? new Date(value).toLocaleDateString("en-IN", { dateStyle: "medium" }) : "—";
 const timeText = (value) => value ? new Date(value).toLocaleTimeString("en-IN", { timeStyle: "short" }) : "";
 const titleCase = (value = "") => String(value ?? "").replaceAll("_", " ").replace(/\b\w/g, c => c.toUpperCase());
 const initials = (name) => String(name || "System").trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+
+const parseAuditValue = (value) => {
+  if (value == null || value === "") return null;
+  if (typeof value === "object") return value;
+  try { return JSON.parse(value); } catch { return value; }
+};
+const fieldLabel = (key) => ({
+  id: "Record ID", order_number: "Order number", customer_id: "Customer ID", subtotal: "Subtotal",
+  shipping_charge: "Shipping charge", total_amount: "Total amount", shipping_status: "Shipping status",
+  quote_response: "Quote response", order_status: "Order status", payment_method: "Payment method",
+  payment_status: "Payment status", cancellation_reason: "Cancellation reason", product_name: "Product",
+  product_id: "Product ID", quantity: "Quantity", stock: "Available stock", price: "Price",
+  assigned_to: "Assigned delivery staff", delivery_status: "Delivery status", refund_status: "Refund status",
+  return_status: "Return status", created_at: "Created on", updated_at: "Last updated"
+}[key] || titleCase(key));
+const readableValue = (value, key = "") => {
+  if (value == null || value === "") return "Not set";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.length ? `${value.length} item(s)` : "None";
+  if (typeof value === "object") return "Detailed information";
+  if (/amount|subtotal|shipping_charge|price|total/i.test(key) && !Number.isNaN(Number(value))) {
+    return `₹${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  return titleCase(String(value));
+};
+const auditEntries = (value) => {
+  const parsed = parseAuditValue(value);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  return Object.entries(parsed).filter(([key]) => !/password|token|secret|cookie|otp|hash/i.test(key));
+};
+const isViewEvent = (log) => /view|read|access|download/i.test(String(log?.action || ""));
 
 const tone = (action = "") => {
   const a = String(action).toLowerCase();
@@ -81,6 +112,30 @@ const css = `
 .al-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:18px 0; }
 .al-fact { background:#fff8f8; border:1px solid #f3e3e5; border-radius:14px; padding:13px; }
 .al-pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#2b1519; color:#ffe9ec; border-radius:14px; padding:15px; font-size:12px; line-height:1.6; margin:8px 0 0; }
+.al-section { margin-top:22px; }
+.al-section-title { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.al-section-title strong { font-size:16px; }
+.al-section-help { color:#8a686d; font-size:12px; margin-top:3px; }
+.al-change-list { display:grid; gap:10px; }
+.al-change { border:1px solid #f0e0e3; border-radius:14px; padding:13px 14px; background:#fff; }
+.al-change-name { font-weight:800; margin-bottom:9px; }
+.al-change-values { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.al-change-value { min-width:0; padding:10px; border-radius:10px; background:#fff8f8; }
+.al-change-value small { display:block; color:#8a686d; margin-bottom:4px; }
+.al-change-value b { display:block; overflow-wrap:anywhere; font-size:13px; }
+.al-snapshot { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:9px; }
+.al-snapshot-item { min-width:0; padding:11px 12px; background:#fff8f8; border:1px solid #f3e3e5; border-radius:12px; }
+.al-snapshot-item small { display:block; color:#8a686d; margin-bottom:4px; }
+.al-snapshot-item b { display:block; overflow-wrap:anywhere; font-size:13px; }
+.al-tech { margin-top:20px; border:1px solid #eee1e3; border-radius:14px; padding:13px 15px; }
+.al-tech summary { cursor:pointer; font-weight:800; }
+.al-tech-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin-top:13px; }
+.al-tech-item small { display:block; color:#8a686d; margin-bottom:3px; }
+.al-tech-item b { display:block; overflow-wrap:anywhere; font-size:12px; }
+.al-raw { margin-top:12px; }
+.al-raw summary { cursor:pointer; color:#80666a; font-size:12px; font-weight:700; }
+@media (max-width:480px) { .al-change-values { grid-template-columns:1fr; } .al-drawer-head { padding:18px; } .al-drawer-body { padding:18px 16px 30px; } }
+
 @keyframes al-shine { to { background-position:-200% 0; } }
 @keyframes al-rotate { to { transform:rotate(360deg); } }
 @keyframes al-slide { from { transform:translateX(40px); opacity:0; } }
@@ -91,6 +146,7 @@ const css = `
   .al-table thead { display:none; }
   .al-table, .al-table tbody, .al-table tr, .al-table td { display:block; width:100%; }
   .al-table tr { border-top:1px solid #f0e0e3; padding:10px 0; }
+  .al-table tr:focus-visible { outline:3px solid #e11d2e66; outline-offset:2px; }
   .al-table td { border:0; padding:6px 16px; }
 }
 @media (prefers-reduced-motion:reduce) { .al *, .al-overlay * { animation:none !important; transition:none !important; } }
@@ -105,23 +161,29 @@ export default function AdminAuditLogs() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(null);
+  const requestSequence = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++requestSequence.current;
     setLoading(true); setError("");
     try {
       const params = new URLSearchParams({ page: String(page), limit: String(limit) });
       Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
       const data = await apiRequest(`/admin/audit-logs?${params.toString()}`, { cache: "no-store" });
-      const pagination = data.pagination || {};
+      if (requestId !== requestSequence.current) return;
+      const pagination = data?.pagination || {};
       setResult({
-        logs: Array.isArray(data.logs) ? data.logs : [],
-        total: Number(data.total ?? pagination.total ?? 0),
-        pages: Number(data.pages ?? pagination.totalPages ?? 1),
-        modules: Array.isArray(data.modules) ? data.modules : [],
-        actions: Array.isArray(data.actions) ? data.actions : []
+        logs: Array.isArray(data?.logs) ? data.logs : [],
+        total: Number(data?.total ?? pagination.total ?? 0),
+        pages: Math.max(1, Number(data?.pages ?? pagination.totalPages ?? 1) || 1),
+        modules: Array.isArray(data?.modules) ? data.modules : [],
+        actions: Array.isArray(data?.actions) ? data.actions : []
       });
-    } catch (e) { setError(e.message || "Could not load audit logs."); }
-    finally { setLoading(false); }
+    } catch (e) {
+      if (requestId === requestSequence.current) setError(e.message || "Could not load audit logs.");
+    } finally {
+      if (requestId === requestSequence.current) setLoading(false);
+    }
   }, [filters, page, limit]);
 
   useEffect(() => { load(); }, [load]);
@@ -175,6 +237,8 @@ export default function AdminAuditLogs() {
           <div><label htmlFor="al-module">Module</label><select id="al-module" className="al-input" value={draft.module} onChange={e=>setField("module",e.target.value)}><option value="">All modules</option>{result.modules.map(v=><option key={v} value={v}>{titleCase(v)}</option>)}</select></div>
           <div><label htmlFor="al-action">Action</label><select id="al-action" className="al-input" value={draft.action} onChange={e=>setField("action",e.target.value)}><option value="">All actions</option>{result.actions.map(v=><option key={v} value={v}>{titleCase(v)}</option>)}</select></div>
           <div><label htmlFor="al-actor">Actor type</label><select id="al-actor" className="al-input" value={draft.actor_type} onChange={e=>setField("actor_type",e.target.value)}><option value="">Everyone</option><option value="admin">Admin</option><option value="customer">Customer</option><option value="delivery">Delivery staff</option><option value="system">System</option></select></div>
+          <div><label htmlFor="al-entity-type">Record type</label><input id="al-entity-type" className="al-input" placeholder="e.g. order, product, refund" value={draft.entity_type} onChange={e=>setField("entity_type",e.target.value)} /></div>
+          <div><label htmlFor="al-entity-id">Record ID</label><input id="al-entity-id" className="al-input" inputMode="numeric" placeholder="Enter record ID" value={draft.entity_id} onChange={e=>setField("entity_id",e.target.value)} /></div>
           <div><label htmlFor="al-from">From</label><input id="al-from" className="al-input" type="date" value={draft.from} max={draft.to || undefined} onChange={e=>setField("from",e.target.value)}/></div>
           <div><label htmlFor="al-to">To</label><input id="al-to" className="al-input" type="date" value={draft.to} min={draft.from || undefined} onChange={e=>setField("to",e.target.value)}/></div>
           <div><label htmlFor="al-search">Search</label><input id="al-search" className="al-input" placeholder="Record, actor, description..." value={draft.search} onChange={e=>setField("search",e.target.value)}/></div>
@@ -201,7 +265,7 @@ export default function AdminAuditLogs() {
           : <div style={{ overflowX: "auto" }}>
             <table className="al-table">
               <thead><tr><th>Date & time</th><th>Performed by</th><th>Action</th><th>Module / record</th><th>Description</th><th></th></tr></thead>
-              <tbody>{result.logs.map(log => <tr key={log.id} className="al-row" onClick={()=>setSelected(log)}>
+              <tbody>{result.logs.map(log => <tr key={log.id} className="al-row" tabIndex={0} onClick={()=>setSelected(log)} onKeyDown={e=>{ if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(log); } }}>
                 <td style={{ whiteSpace: "nowrap" }}><strong>{dayText(log.created_at)}</strong><div className="al-muted">{timeText(log.created_at)}</div></td>
                 <td><div className="al-person"><div className="al-avatar">{initials(log.actor_name)}</div><div><strong>{log.actor_name || "System"}</strong><div className="al-muted">{titleCase(log.actor_type || "system")}</div></div></div></td>
                 <td><span className={`al-badge ${tone(log.action)}`}>{titleCase(log.action)}</span></td>
@@ -236,12 +300,49 @@ export default function AdminAuditLogs() {
         </div>
         <div className="al-drawer-body">
           <span className={`al-badge ${tone(selected.action)}`}>{titleCase(selected.action)}</span>
-          <p style={{ lineHeight: 1.6 }}>{selected.description || selected.action}</p>
+          <p style={{ lineHeight: 1.6, fontSize: 16, margin: "12px 0 18px" }}>{selected.description || `This activity was recorded for ${selected.entity_type || "this record"}.`}</p>
+
           <div className="al-facts">
-            <div className="al-fact"><div className="al-muted">Actor</div><strong>{selected.actor_name || "System"}</strong><div className="al-muted">{titleCase(selected.actor_type || "system")}</div></div>
-            <div className="al-fact"><div className="al-muted">Time</div><strong>{dateText(selected.created_at)}</strong></div>
+            <div className="al-fact"><div className="al-muted">Performed by</div><strong>{selected.actor_name || "System"}</strong><div className="al-muted">{titleCase(selected.actor_type || "system")}</div></div>
+            <div className="al-fact"><div className="al-muted">Date and time</div><strong>{dateText(selected.created_at)}</strong></div>
+            <div className="al-fact"><div className="al-muted">Record</div><strong>{selected.entity_label || `${titleCase(selected.entity_type)} #${selected.entity_id}`}</strong><div className="al-muted">{titleCase(selected.module)} · ID {selected.entity_id ?? "—"}</div></div>
           </div>
-          {[["Old values",selected.old_values],["New values",selected.new_values],["Metadata",selected.metadata]].map(([title,value]) => <div key={title} style={{ marginTop: 18 }}><strong>{title}</strong><pre className="al-pre">{pretty(value)}</pre></div>)}
+
+          {(() => {
+            const oldEntries = auditEntries(selected.old_values);
+            const newEntries = auditEntries(selected.new_values);
+            const oldObject = Object.fromEntries(oldEntries);
+            const newObject = Object.fromEntries(newEntries);
+            const keys = [...new Set([...Object.keys(oldObject), ...Object.keys(newObject)])];
+            const changedKeys = keys.filter(key => JSON.stringify(oldObject[key]) !== JSON.stringify(newObject[key]));
+            const viewEvent = isViewEvent(selected);
+            const snapshot = viewEvent ? oldEntries : [];
+            return <>
+              {viewEvent ? <section className="al-section">
+                <div className="al-section-title"><div><strong>Information viewed</strong><div className="al-section-help">A readable snapshot of the record at the time it was opened.</div></div></div>
+                {snapshot.length ? <div className="al-snapshot">{snapshot.map(([key,value]) => <div className="al-snapshot-item" key={key}><small>{fieldLabel(key)}</small><b>{readableValue(value,key)}</b></div>)}</div> : <p className="al-section-help">No record snapshot was saved for this activity.</p>}
+              </section> : <section className="al-section">
+                <div className="al-section-title"><div><strong>What changed?</strong><div className="al-section-help">Only fields with a recorded difference are shown here.</div></div></div>
+                {changedKeys.length ? <div className="al-change-list">{changedKeys.map(key => <div className="al-change" key={key}>
+                  <div className="al-change-name">{fieldLabel(key)}</div>
+                  <div className="al-change-values"><div className="al-change-value"><small>Before</small><b>{readableValue(oldObject[key],key)}</b></div><div className="al-change-value"><small>After</small><b>{readableValue(newObject[key],key)}</b></div></div>
+                </div>)}</div> : <p className="al-section-help">No before-and-after values were recorded for this event. This can happen for activities such as login, viewing, or notifications.</p>}
+              </section>}
+              {selected.metadata && <details className="al-raw"><summary>Additional event information</summary><pre className="al-pre">{pretty(selected.metadata)}</pre></details>}
+            </>;
+          })()}
+
+          <details className="al-tech">
+            <summary>Technical details (for support / troubleshooting)</summary>
+            <div className="al-tech-grid">
+              <div className="al-tech-item"><small>Actor ID</small><b>{selected.actor_id ?? "—"}</b></div>
+              <div className="al-tech-item"><small>IP address</small><b>{selected.ip_address || "Not captured"}</b></div>
+              <div className="al-tech-item"><small>Request ID</small><b>{selected.request_id || "Not captured"}</b></div>
+              <div className="al-tech-item"><small>Browser / device</small><b>{selected.user_agent || "Not captured"}</b></div>
+            </div>
+            {selected.old_values && <details className="al-raw"><summary>View original saved data</summary><pre className="al-pre">{pretty(selected.old_values)}</pre></details>}
+            {selected.new_values && <details className="al-raw"><summary>View original new data</summary><pre className="al-pre">{pretty(selected.new_values)}</pre></details>}
+          </details>
         </div>
       </section>
     </div>}

@@ -4,7 +4,10 @@ const jwt = require("jsonwebtoken");
 const QRCode = require("qrcode");
 const db = require("../db");
 const { requireAdmin, requirePermission, requireAnyPermission } = require("../middleware/adminAuth");
-
+const {
+  requestPasswordReset,
+  resetPassword
+} = require("../services/passwordResetService");
 const router = express.Router();
 const { sendEmail } = require("../services/emailService");
 // Best-effort notification fan-out after a successful business commit.
@@ -1872,6 +1875,82 @@ Thank you.`,
     if (connection) connection.release();
   }
 });
+
+
+
+
+
+
+
+
+// Delivery staff forgot password
+router.post("/forgot-password", async (req, res) => {
+  try {
+    const email = req.body?.email;
+
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: "Email is required"
+      });
+    }
+
+    await requestPasswordReset({
+      accountType: "delivery",
+      email
+    });
+
+    return res.json({
+      success: true,
+      message: "If an active account exists for that email, a password reset link has been sent."
+    });
+
+  } catch (error) {
+    console.error("Delivery forgot password error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to process password reset request"
+    });
+  }
+});
+
+// Delivery staff reset password
+router.post("/reset-password", async (req, res) => {
+  try {
+    const { token, password } = req.body || {};
+
+    const result = await resetPassword({
+      accountType: "delivery",
+      token,
+      password
+    });
+
+    if (!result.ok) {
+      return res.status(400).json({
+        success: false,
+        message: result.message
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Password reset successfully"
+    });
+
+  } catch (error) {
+    console.error("Delivery reset password error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to reset password"
+    });
+  }
+});
+
+
+
+
 
 
 module.exports = router;

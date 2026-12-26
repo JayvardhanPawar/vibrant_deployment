@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Package, MapPin, CreditCard, Truck, Clock, XCircle, RefreshCw, Check, ClipboardList, PackageCheck, Home, Receipt } from "lucide-react";
 import Navbar from "../components/Navbar";
 import { customerApiRequest } from "../services/customerApi";
+import { API_URL } from "../services/api";
 import { printInvoice } from "../utils/invoiceDocument";
 
 /* ---------- UI styles only (red & white theme) ---------- */
@@ -244,6 +245,28 @@ const css = `
 }
 .od-item:first-of-type { padding-top: 0; }
 .od-item-main { display: flex; gap: 13px; min-width: 0; }
+.od-product-image {
+  display: block;
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.od-product-image-fallback {
+  display: grid;
+  place-items: center;
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fffafa;
+  color: var(--a1);
+}
 .od-item-ico {
   display: grid;
   place-items: center;
@@ -864,7 +887,25 @@ export default function CustomerOrderDetail() {
             {items.length ? items.map((item, i) => (
               <div key={`${item.product_id}-${i}`} className="od-item">
                 <div className="od-item-main">
-                  <span className="od-item-ico"><Package size={20} /></span>
+                  {item.product_id ? (
+                    <img
+                      className="od-product-image"
+                      src={`${API_URL}/products/${item.product_id}/image`}
+                      alt={item.product_name || "Product image"}
+                      loading="lazy"
+                      onError={(event) => {
+                        const fallback = document.createElement("span");
+                        fallback.className = "od-product-image-fallback";
+                        fallback.setAttribute("aria-label", "Product image unavailable");
+                        fallback.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>';
+                        event.currentTarget.replaceWith(fallback);
+                      }}
+                    />
+                  ) : (
+                    <span className="od-product-image-fallback">
+                      <Package size={24} />
+                    </span>
+                  )}
                   <div style={{ minWidth: 0 }}>
                     <strong className="od-item-name">{item.product_name}</strong>
                     {item.sku && <small className="od-small">SKU: {item.sku}</small>}

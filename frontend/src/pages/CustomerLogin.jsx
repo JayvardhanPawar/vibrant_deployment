@@ -559,6 +559,15 @@ export default function CustomerLogin() {
               />
             </div>
 
+            <p style={{ textAlign: "right", margin: "8px 0" }}>
+              <Link
+                to="/forgot-password"
+                style={{ color: "#e11d2e", fontSize: "13px", fontWeight: 700 }}
+              >
+                Forgot Password?
+              </Link>
+            </p>
+
             {error && (
               <p className="error-message" role="alert">
                 {error}

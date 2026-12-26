@@ -197,6 +197,14 @@ export default function DeliveryLogin() {
       {error && <p role="alert" className="dlg-error">{error}</p>}
       <label className="dlg-field">Username<input required value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" /></label>
       <label className="dlg-field">Password<input required type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" /></label>
+      <div style={{ textAlign: "right", marginTop: "-8px" }}>
+  <Link
+    to="/delivery/forgot-password"
+    style={{ color: "#e11d2e", fontSize: "13px", fontWeight: 700 }}
+  >
+    Forgot Password?
+  </Link>
+</div>
       <button disabled={busy} className="dlg-btn">{busy ? "Signing in…" : "Sign in"}</button>
       <Link to="/" className="dlg-back"><ArrowLeft size={15} /> Back to store</Link>
     </form>

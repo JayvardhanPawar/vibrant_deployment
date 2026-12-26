@@ -2,12 +2,15 @@ import { useEffect, useState } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { apiRequest } from "./services/api";
 import { CartProvider } from "./context/CartContext";
-
+import ResetPassword from "./pages/ResetPassword";
 import Home from "./pages/Home";
+import DeliveryResetPassword from "./pages/DeliveryResetPassword";
 import Products from "./pages/Products";
 import ProductDetail from "./pages/ProductDetail";
 import CartPage from "./pages/CartPage";
 import Contact from "./pages/Contact";
+import CustomerForgotPassword from "./pages/CustomerForgotPassword";
+import DeliveryForgotPassword from "./pages/DeliveryForgotPassword";
 import AdminDeliveryStaffReport from "./pages/AdminDeliveryStaffReport";
 import AdminLogin from "./pages/AdminLogin";
 import AdminOverview from "./pages/AdminOverview";
@@ -132,7 +135,20 @@ export default function App() {
 
     <Route path="/delivery/login" element={<DeliveryLogin />} />
     <Route path="/delivery/dashboard" element={<DeliveryProtectedRoute><DeliveryDashboard /></DeliveryProtectedRoute>} />
-
+<Route path="/reset-password" element={<ResetPassword />} />
+<Route
+  path="/delivery/reset-password"
+  element={<DeliveryResetPassword />}
+/>
+<Route
+  path="/delivery/forgot-password"
+  element={<DeliveryForgotPassword />}
+  
+/>
+<Route
+  path="/forgot-password"
+  element={<CustomerForgotPassword />}
+/>
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes></CartProvider>;
 }
