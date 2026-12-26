@@ -549,7 +549,8 @@ router.post("/", requireCustomer, async (req, res) => {
     const [products] = await connection.query(
       `SELECT id, name, price, stock_quantity, delivery_charge, sku,
               hsn_code, gst_rate, price_includes_gst,
-              refund_enabled, replacement_enabled, refund_days, replacement_days
+              refund_enabled, replacement_enabled, refund_days, replacement_days,
+              payment_availability
        FROM products
        WHERE id IN (${placeholders}) AND is_published = 1
        FOR UPDATE`,
@@ -570,6 +571,33 @@ router.post("/", requireCustomer, async (req, res) => {
         product
       ])
     );
+
+    // Enforce product payment rules from the database, not client-supplied cart data.
+    const paymentRules = products.map((product) => ({
+      name: product.name,
+      availability: ["cod", "online", "both"].includes(String(product.payment_availability || "both").toLowerCase())
+        ? String(product.payment_availability || "both").toLowerCase()
+        : "both"
+    }));
+    const codAllowed = paymentRules.every((item) => ["cod", "both"].includes(item.availability));
+    const onlineAllowed = paymentRules.every((item) => ["online", "both"].includes(item.availability));
+
+    if ((paymentMethod === "cod" && !codAllowed) || (paymentMethod === "razorpay" && !onlineAllowed)) {
+      await connection.rollback();
+      const restricted = paymentRules.filter((item) =>
+        paymentMethod === "cod" ? item.availability === "online" : item.availability === "cod"
+      ).map((item) => item.name);
+      return res.status(400).json({
+        message: `${paymentMethod === "cod" ? "Cash on Delivery" : "Online payment"} is not available for: ${restricted.join(", ")}. Please select an allowed payment method or place separate orders.`
+      });
+    }
+
+    if (!codAllowed && !onlineAllowed) {
+      await connection.rollback();
+      return res.status(400).json({
+        message: "Your cart contains products with conflicting payment restrictions. Please place separate orders."
+      });
+    }
 
     let subtotal = 0;
     let deliveryTotal = 0;

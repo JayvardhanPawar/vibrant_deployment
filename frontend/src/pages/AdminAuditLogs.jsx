@@ -25,13 +25,21 @@ const fieldLabel = (key) => ({
   payment_status: "Payment status", cancellation_reason: "Cancellation reason", product_name: "Product",
   product_id: "Product ID", quantity: "Quantity", stock: "Available stock", price: "Price",
   assigned_to: "Assigned delivery staff", delivery_status: "Delivery status", refund_status: "Refund status",
-  return_status: "Return status", created_at: "Created on", updated_at: "Last updated"
+  return_status: "Return status", payment_availability: "Payment availability",
+  created_at: "Created on", updated_at: "Last updated"
 }[key] || titleCase(key));
 const readableValue = (value, key = "") => {
   if (value == null || value === "") return "Not set";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (Array.isArray(value)) return value.length ? `${value.length} item(s)` : "None";
   if (typeof value === "object") return "Detailed information";
+  if (key === "payment_availability") {
+    return ({
+      cod: "COD Only",
+      online: "Online Payment Only",
+      both: "COD & Online Payment"
+    })[String(value).toLowerCase()] || titleCase(String(value));
+  }
   if (/amount|subtotal|shipping_charge|price|total/i.test(key) && !Number.isNaN(Number(value))) {
     return `₹${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }

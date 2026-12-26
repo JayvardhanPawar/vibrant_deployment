@@ -45,7 +45,7 @@ const SAFE_FIELDS = new Set([
   "name", "description", "category", "brand", "model", "sku", "hsn_code",
   "gst_rate", "price_includes_gst", "price", "mrp", "stock_quantity", "warranty",
   "delivery_charge", "is_published", "refund_enabled", "replacement_enabled",
-  "refund_days", "replacement_days", "is_new_arrival", "is_best_offer", "display_order",
+  "refund_days", "replacement_days", "is_new_arrival", "is_best_offer", "payment_availability", "display_order",
   "order_number", "order_status", "shipping_status", "payment_method", "payment_status",
   "subtotal", "shipping_charge", "total_amount", "quote_response", "quote_version",
   "quote_status", "response", "cancellation_reason", "cancellation_requested_at",

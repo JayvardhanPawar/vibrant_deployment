@@ -39,6 +39,7 @@ export function CartProvider({ children }) {
                 ...item,
                 quantity: item.quantity + 1,
                 delivery_charge: Number(product.delivery_charge || item.delivery_charge || 0),
+                payment_availability: product.payment_availability || item.payment_availability || "both",
               }
             : item
         );
@@ -57,6 +58,7 @@ export function CartProvider({ children }) {
           delivery_charge: Number(product.delivery_charge || 0),
           image_type: product.image_type || null,
           stock_quantity: Number(product.stock_quantity || 0),
+          payment_availability: product.payment_availability || "both",
           quantity: 1,
         },
       ];

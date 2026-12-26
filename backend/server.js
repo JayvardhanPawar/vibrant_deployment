@@ -670,7 +670,7 @@ app.get("/api/products", async (req, res) => {
       SELECT id, name, description, price, image_type, created_at,
              category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
              warranty, specifications, refund_enabled, replacement_enabled,
-             refund_days, replacement_days
+             refund_days, replacement_days, payment_availability
       FROM products
       WHERE is_published = 1
       ORDER BY id DESC
@@ -695,7 +695,7 @@ app.get("/api/admin/products", requireAdmin, requirePermission("products", "view
       SELECT id, name, description, price, image_type, created_at,
              category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
              warranty, specifications, refund_enabled, replacement_enabled,
-             refund_days, replacement_days, is_published
+             refund_days, replacement_days, payment_availability, is_published
       FROM products
       ORDER BY id DESC
     `);
@@ -719,7 +719,7 @@ app.get("/api/products/:id", async (req, res) => {
       `SELECT id, name, description, price, image_type, created_at,
               category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
               warranty, specifications, refund_enabled, replacement_enabled,
-              refund_days, replacement_days
+              refund_days, replacement_days, payment_availability
        FROM products
        WHERE id = ? AND is_published = 1`,
       [req.params.id]
@@ -958,8 +958,13 @@ app.post("/api/products", requireAdmin, requirePermission("products", "create"),
     const {
       name, description, price, category, brand, model, sku,
       mrp, stock_quantity, warranty, delivery_charge, hsn_code, gst_rate, price_includes_gst,
-      refund_enabled, replacement_enabled, refund_days, replacement_days
+      refund_enabled, replacement_enabled, refund_days, replacement_days, payment_availability
     } = req.body;
+
+    const paymentAvailabilityValue = payment_availability || "both";
+    if (!["cod", "online", "both"].includes(paymentAvailabilityValue)) {
+      return res.status(400).json({ message: "Payment availability must be cod, online, or both." });
+    }
 
     if (
       !name?.trim() ||
@@ -1047,8 +1052,8 @@ app.post("/api/products", requireAdmin, requirePermission("products", "create"),
          (name, description, price, image_data, image_type,
           category, brand, model, sku, hsn_code, gst_rate, price_includes_gst,
           mrp, stock_quantity, delivery_charge, warranty, specifications,
-          refund_enabled, replacement_enabled, refund_days, replacement_days, is_published)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+          refund_enabled, replacement_enabled, refund_days, replacement_days, payment_availability, is_published)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
         [
           name.trim(), description || "", Number(price),
           firstImage ? firstImage.buffer : null,
@@ -1057,7 +1062,7 @@ app.post("/api/products", requireAdmin, requirePermission("products", "create"),
           hsnCodeValue, gstRateValue, priceIncludesGstValue,
           mrpValue, stockValue, deliveryChargeValue, warranty || null,
           JSON.stringify({ sections }), refundEnabledValue, replacementEnabledValue,
-          refundDaysValue, replacementDaysValue
+          refundDaysValue, replacementDaysValue, paymentAvailabilityValue
         ]
       );
 
@@ -1099,8 +1104,13 @@ app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit")
     const {
       name, description, price, category, brand, model, sku,
       mrp, stock_quantity, warranty, delivery_charge, hsn_code, gst_rate, price_includes_gst,
-      refund_enabled, replacement_enabled, refund_days, replacement_days
+      refund_enabled, replacement_enabled, refund_days, replacement_days, payment_availability
     } = req.body;
+
+    const paymentAvailabilityValue = payment_availability || "both";
+    if (!["cod", "online", "both"].includes(paymentAvailabilityValue)) {
+      return res.status(400).json({ message: "Payment availability must be cod, online, or both." });
+    }
 
     if (
       !name?.trim() ||
@@ -1196,7 +1206,8 @@ app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit")
       refundEnabledValue,
       replacementEnabledValue,
       refundDaysValue,
-      replacementDaysValue
+      replacementDaysValue,
+      paymentAvailabilityValue
     ];
 
     let sql = `UPDATE products SET
@@ -1218,7 +1229,8 @@ app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit")
       refund_enabled = ?,
       replacement_enabled = ?,
       refund_days = ?,
-      replacement_days = ?`;
+      replacement_days = ?,
+      payment_availability = ?`;
 
     if (req.file) {
       sql += ", image_data = ?, image_type = ?";

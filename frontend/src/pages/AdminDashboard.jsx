@@ -459,6 +459,7 @@ const initialForm = {
   mrp: "",
   price: "",
   delivery_charge: "0",
+  payment_availability: "both",
   refund_enabled: "1",
   replacement_enabled: "0",
   refund_days: "7",
@@ -521,7 +522,7 @@ const PRODUCT_JSON_TEMPLATE = {
         paper_format: "A4",
         function_type: "Multifunction"
       },
-      pricing: { mrp: 45000, price: 39999, delivery_charge: 0 },
+      pricing: { mrp: 45000, price: 39999, delivery_charge: 0, payment_availability: "both" },
       return_policy: {
         refund_enabled: 1,
         refund_days: 7,
@@ -642,6 +643,7 @@ function normaliseImportProduct(product) {
     mrp: pricing.mrp ?? product.mrp ?? "",
     price: pricing.price ?? product.price ?? "",
     delivery_charge: pricing.delivery_charge ?? product.delivery_charge ?? 0,
+    payment_availability: String(pricing.payment_availability ?? product.payment_availability ?? "both"),
     refund_enabled: String(policy.refund_enabled ?? product.refund_enabled ?? 1),
     refund_days: String(policy.refund_days ?? product.refund_days ?? 7),
     replacement_enabled: String(policy.replacement_enabled ?? product.replacement_enabled ?? 0),
@@ -827,6 +829,7 @@ export default function AdminDashboard() {
       mrp: product.mrp ?? "",
       price: product.price ?? "",
       delivery_charge: product.delivery_charge ?? "0",
+      payment_availability: product.payment_availability || "both",
       refund_enabled: String(product.refund_enabled ?? 1),
       replacement_enabled: String(product.replacement_enabled ?? 0),
       refund_days: String(product.refund_days ?? 7),
@@ -1204,6 +1207,7 @@ export default function AdminDashboard() {
           mrp: p.mrp === "" ? "" : String(p.mrp),
           price: String(p.price),
           delivery_charge: String(p.delivery_charge),
+          payment_availability: p.payment_availability || "both",
           refund_enabled: p.refund_enabled,
           replacement_enabled: p.replacement_enabled,
           refund_days: p.refund_days,
@@ -1594,6 +1598,26 @@ export default function AdminDashboard() {
                     Enter HSN and GST rate only after accounting verification. Product selling prices are GST-inclusive by default.
                     Delivery charge is multiplied by the ordered quantity; its tax treatment is configured separately.
                   </p>
+                </div>
+
+                <div className="adm-sec">
+                  <div className="adm-sec-head">
+                    <div>
+                      <h3>Payment Availability</h3>
+                      <p className="adm-sec-sub">Choose which payment methods customers can use for this product.</p>
+                    </div>
+                  </div>
+                  <div className="adm-grid">
+                    <div className="fld">
+                      <label>Allowed Payment Method</label>
+                      <select name="payment_availability" value={form.payment_availability} onChange={handleChange}>
+                        <option value="both">Both COD and Online Payment</option>
+                        <option value="cod">Cash on Delivery Only</option>
+                        <option value="online">Online Payment Only</option>
+                      </select>
+                      <small>Default: Both payment methods.</small>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="adm-sec">

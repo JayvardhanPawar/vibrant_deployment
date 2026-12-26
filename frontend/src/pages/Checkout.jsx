@@ -3,7 +3,6 @@ import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { useCart } from "../context/CartContext";
 import { customerApiRequest, getCustomerToken } from "../services/customerApi";
-import { API_URL } from "../services/api";
 
 const money = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
@@ -13,6 +12,14 @@ export default function Checkout() {
   const [addresses, setAddresses] = useState([]);
   const [addressId, setAddressId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cod");
+  const canPayCOD = cart.every((item) => ["cod", "both", undefined, null, ""].includes(item.payment_availability));
+  const canPayOnline = cart.every((item) => ["online", "both", undefined, null, ""].includes(item.payment_availability));
+  const noPaymentAvailable = !canPayCOD && !canPayOnline;
+
+  useEffect(() => {
+    if (!canPayCOD && canPayOnline && paymentMethod === "cod") setPaymentMethod("razorpay");
+    else if (!canPayOnline && canPayCOD && paymentMethod === "razorpay") setPaymentMethod("cod");
+  }, [canPayCOD, canPayOnline, paymentMethod]);
   const [loading, setLoading] = useState(true);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState("");
@@ -41,6 +48,14 @@ export default function Checkout() {
   async function placeOrder(e) {
     e.preventDefault();
     setError("");
+    if (noPaymentAvailable) {
+      setError("Your cart contains products with incompatible payment restrictions. Please place separate orders.");
+      return;
+    }
+    if ((paymentMethod === "cod" && !canPayCOD) || (paymentMethod === "razorpay" && !canPayOnline)) {
+      setError("The selected payment method is not available for every product in your cart.");
+      return;
+    }
     if (!addressId) {
       setError("Please add a delivery address in your account before checkout.");
       return;
@@ -104,14 +119,19 @@ export default function Checkout() {
               <Link to="/account" className="checkout-link">Manage delivery addresses</Link>
 
               <h2 className="checkout-payment-title">2. Payment method</h2>
-              <label className="checkout-choice">
-                <input type="radio" name="payment" value="cod" checked={paymentMethod === "cod"} onChange={() => setPaymentMethod("cod")} />
-                <span>Cash on Delivery</span>
-              </label>
-              <label className="checkout-choice">
-                <input type="radio" name="payment" value="razorpay" checked={paymentMethod === "razorpay"} onChange={() => setPaymentMethod("razorpay")} />
-                <span>Online payment (Razorpay) — available after shipping quote</span>
-              </label>
+              {canPayCOD && (
+                <label className="checkout-choice">
+                  <input type="radio" name="payment" value="cod" checked={paymentMethod === "cod"} onChange={() => setPaymentMethod("cod")} />
+                  <span>Cash on Delivery</span>
+                </label>
+              )}
+              {canPayOnline && (
+                <label className="checkout-choice">
+                  <input type="radio" name="payment" value="razorpay" checked={paymentMethod === "razorpay"} onChange={() => setPaymentMethod("razorpay")} />
+                  <span>Online payment (Razorpay) — available after shipping quote</span>
+                </label>
+              )}
+              {noPaymentAvailable && <p role="alert" className="checkout-error">Your cart has products with conflicting payment restrictions. Please place separate orders.</p>}
               <p className="checkout-note">Shipping charges are confirmed manually by our team. Online payment is not collected until the final amount is confirmed.</p>
             </section>
 
@@ -141,7 +161,7 @@ export default function Checkout() {
                 Delivery is calculated as each product's delivery charge multiplied by its quantity.
               </p>
               {error && <p role="alert" className="checkout-error">{error}</p>}
-              <button disabled={placing || !addresses.length} type="submit" className="checkout-button checkout-submit">
+              <button disabled={placing || !addresses.length || noPaymentAvailable} type="submit" className="checkout-button checkout-submit">
                 {placing ? "Placing order…" : "Place order"}
               </button>
               <Link to="/cart" className="checkout-link checkout-back">Back to cart</Link>
