@@ -1210,6 +1210,17 @@ router.post("/:id/cancel", requireCustomer, async (req, res) => {
 
     await connection.commit();
 
+    // Notify every admin only after the cancellation transaction is committed.
+    // The dedupe key prevents duplicate alerts for the same order cancellation.
+    await notifyAdmins({
+      eventType: "order_cancelled",
+      title: "Customer cancelled an order",
+      message: `Order ${order.order_number || `#${orderId}`} was cancelled by the customer. Reason: ${reason}`.slice(0, 500),
+      referenceType: "order",
+      referenceId: orderId,
+      dedupeKey: `order_cancelled:${orderId}`
+    });
+
     return res.json({
       success: true,
       message: "Your order has been cancelled."
