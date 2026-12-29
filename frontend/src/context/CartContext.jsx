@@ -1,5 +1,13 @@
-
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { apiRequest } from "../services/api";
+import {
+  addCartItem,
+  calculateCartTotals,
+  changeCartQuantity,
+  getCartPaymentOptions,
+  normalizeSavedCart,
+  reconcileCart
+} from "../utils/cartUtils";
 
 const CartContext = createContext(null);
 const STORAGE_KEY = "printstore_cart";
@@ -7,7 +15,7 @@ const STORAGE_KEY = "printstore_cart";
 function getSavedCart() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    return saved ? JSON.parse(saved) : [];
+    return normalizeSavedCart(saved ? JSON.parse(saved) : []);
   } catch {
     return [];
   }
@@ -15,116 +23,115 @@ function getSavedCart() {
 
 export function CartProvider({ children }) {
   const [cart, setCart] = useState(getSavedCart);
+  const cartRef = useRef(cart);
+  const pendingRefresh = useRef(null);
+  const [cartSyncState, setCartSyncState] = useState("idle");
+  const [cartSyncError, setCartSyncError] = useState("");
+  const [cartNotice, setCartNotice] = useState("");
+
+  // All mutations go through the ref so asynchronous catalogue refreshes
+  // cannot overwrite an item added or removed while the request is running.
+  const updateCart = useCallback((updater) => {
+    const next = updater(cartRef.current);
+    cartRef.current = next;
+    setCart(next);
+    return next;
+  }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cart));
+    try {
+      if (cart.length) localStorage.setItem(STORAGE_KEY, JSON.stringify(cart));
+      else localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Cart remains usable in memory if browser storage is unavailable.
+    }
   }, [cart]);
 
   function addToCart(product) {
-    const productId = String(product.id);
-
-    setCart((current) => {
-      const existing = current.find(
-        (item) => String(item.id) === productId
-      );
-
-      if (existing) {
-        if (existing.quantity >= Number(product.stock_quantity || 0)) {
-          return current;
-        }
-
-        return current.map((item) =>
-          String(item.id) === productId
-            ? {
-                ...item,
-                quantity: item.quantity + 1,
-                delivery_charge: Number(product.delivery_charge || item.delivery_charge || 0),
-                payment_availability: product.payment_availability || item.payment_availability || "both",
-              }
-            : item
-        );
-      }
-
-      if (Number(product.stock_quantity || 0) < 1) {
-        return current;
-      }
-
-      return [
-        ...current,
-        {
-          id: product.id,
-          name: product.name,
-          price: Number(product.price || 0),
-          delivery_charge: Number(product.delivery_charge || 0),
-          image_type: product.image_type || null,
-          stock_quantity: Number(product.stock_quantity || 0),
-          payment_availability: product.payment_availability || "both",
-          quantity: 1,
-        },
-      ];
-    });
+    const result = addCartItem(cartRef.current, product);
+    if (result.ok) {
+      updateCart(() => result.items);
+      setCartSyncState("idle");
+    }
+    return result;
   }
 
   function updateQuantity(id, quantity) {
-    const nextQuantity = Number(quantity);
-
-    if (!Number.isFinite(nextQuantity)) return;
-
-    setCart((current) =>
-      current.map((item) => {
-        if (String(item.id) !== String(id)) return item;
-
-        return {
-          ...item,
-          quantity: Math.max(
-            1,
-            Math.min(Math.floor(nextQuantity), item.stock_quantity)
-          ),
-        };
-      })
-    );
+    updateCart((current) => changeCartQuantity(current, id, quantity));
   }
 
   function removeFromCart(id) {
-    setCart((current) =>
-      current.filter((item) => String(item.id) !== String(id))
-    );
+    updateCart((current) => current.filter((item) => item.id !== Number(id)));
   }
 
   function clearCart() {
-    setCart([]);
-    localStorage.removeItem("printstore_cart");
+    updateCart(() => []);
+    setCartNotice("");
+    setCartSyncError("");
+    setCartSyncState("idle");
+    try { localStorage.removeItem(STORAGE_KEY); } catch { /* use in-memory cart */ }
   }
 
-  const cartCount = cart.reduce(
-    (total, item) => total + item.quantity,
-    0
-  );
+  // Remove only the products/quantities in the completed order. A recovered
+  // order must not empty unrelated items added while confirmation was pending.
+  function removeOrderedItems(orderedItems) {
+    const quantities = new Map(orderedItems.map(item => [Number(item.id), Number(item.quantity)]));
+    const next = updateCart((current) => current.flatMap((item) => {
+      const ordered = quantities.get(item.id) || 0;
+      const remaining = item.quantity - ordered;
+      return remaining > 0 ? [{ ...item, quantity: remaining }] : [];
+    }));
+    try {
+      if (next.length) localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      else localStorage.removeItem(STORAGE_KEY);
+    } catch { /* keep in-memory cart usable */ }
+    setCartNotice("");
+    setCartSyncError("");
+    setCartSyncState("idle");
+  }
 
-  const cartTotal = cart.reduce(
-    (total, item) => total + item.price * item.quantity,
-    0
-  );
+  const refreshCart = useCallback(() => {
+    if (pendingRefresh.current) return pendingRefresh.current;
+    if (!cartRef.current.length) {
+      setCartSyncState("ready");
+      setCartSyncError("");
+      return Promise.resolve({ ok: true, items: [], notices: [] });
+    }
 
-  const cartDeliveryTotal = cart.reduce(
-    (total, item) =>
-      total + Number(item.delivery_charge || 0) * Number(item.quantity || 0),
-    0
-  );
+    setCartSyncState("checking");
+    setCartSyncError("");
+
+    pendingRefresh.current = (async () => {
+      try {
+        const data = await apiRequest("/products", { cache: "no-store" });
+        if (!Array.isArray(data.products)) throw new Error("Invalid catalogue response");
+        const result = reconcileCart(cartRef.current, data.products);
+        updateCart(() => result.items);
+        setCartNotice(result.notices.join(" "));
+        setCartSyncState("ready");
+        return { ok: true, ...result };
+      } catch {
+        const message = "Unable to verify current product availability and prices. Please refresh your cart and try again.";
+        setCartSyncError(message);
+        setCartSyncState("error");
+        return { ok: false, message, items: cartRef.current, notices: [] };
+      } finally {
+        pendingRefresh.current = null;
+      }
+    })();
+    return pendingRefresh.current;
+  }, [updateCart]);
+
+  const totals = calculateCartTotals(cart);
+  const paymentOptions = getCartPaymentOptions(cart);
+  const cartHasUnavailable = cart.some((item) => Boolean(item.unavailable));
 
   return (
-    <CartContext.Provider
-      value={{
-        cart,
-        cartCount,
-        cartTotal,
-        cartDeliveryTotal,
-        addToCart,
-        updateQuantity,
-        removeFromCart,
-        clearCart,
-      }}
-    >
+    <CartContext.Provider value={{
+      cart, ...totals, ...paymentOptions,
+      cartHasUnavailable, cartSyncState, cartSyncError, cartNotice,
+      addToCart, updateQuantity, removeFromCart, clearCart, removeOrderedItems, refreshCart
+    }}>
       {children}
     </CartContext.Provider>
   );
@@ -132,10 +139,6 @@ export function CartProvider({ children }) {
 
 export function useCart() {
   const context = useContext(CartContext);
-
-  if (!context) {
-    throw new Error("useCart must be used inside CartProvider");
-  }
-
+  if (!context) throw new Error("useCart must be used inside CartProvider");
   return context;
 }

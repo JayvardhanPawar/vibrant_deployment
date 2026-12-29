@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Link,
   useLocation,
@@ -27,8 +27,10 @@ import {
   clearCustomerSession,
   getCustomerToken,
   customerApiRequest,
+  subscribeCustomerSession,
 } from "../services/customerApi";
 import { apiRequest } from "../services/api";
+import useAdminPermissions, { publishAdminAccess } from "../hooks/useAdminPermissions";
 
 import { useCart } from "../context/CartContext";
 
@@ -729,23 +731,27 @@ export default function Navbar({ admin = false }) {
   const [searchText, setSearchText] = useState("");
   const [adminNotifications, setAdminNotifications] = useState([]);
   const [adminUnreadCount, setAdminUnreadCount] = useState(0);
-  const [adminAccess, setAdminAccess] = useState(null);
+  const { admin: adminAccess, can: canView } = useAdminPermissions();
   const [adminNotificationsOpen, setAdminNotificationsOpen] = useState(false);
-  const canView = useCallback((moduleKey, action = "view") => adminAccess?.role === "master" || adminAccess?.permissions?.[moduleKey]?.[action] === true, [adminAccess]);
+
+  useEffect(() => subscribeCustomerSession(() => {
+    setLoggedIn(Boolean(getCustomerToken()));
+  }), []);
 
   useEffect(() => {
     let mounted = true;
 
     setMobileMenuOpen(false);
 
-    if (!getCustomerToken()) {
+    const token = getCustomerToken();
+    if (!token) {
       setLoggedIn(false);
       return () => { mounted = false; };
     }
 
     customerApiRequest("/customer/me")
       .then((data) => {
-        if (!mounted) return;
+        if (!mounted || getCustomerToken() !== token) return;
 
         localStorage.setItem("customer_data", JSON.stringify(data.customer));
         setLoggedIn(true);
@@ -753,8 +759,9 @@ export default function Navbar({ admin = false }) {
       .catch(() => {
         if (!mounted) return;
 
-        localStorage.removeItem("customer_data");
-        setLoggedIn(false);
+        // customerApi clears invalid sessions on HTTP 401. Temporary network
+        // errors must not make a valid local session appear logged out.
+        setLoggedIn(Boolean(getCustomerToken()));
       });
 
     return () => { mounted = false; };
@@ -766,18 +773,6 @@ export default function Navbar({ admin = false }) {
     setAdminNotificationsOpen(false);
   }, [location.pathname]);
 
-  useEffect(() => {
-    if (!admin) return undefined;
-    let active = true;
-    apiRequest("/admin/me")
-      .then((data) => {
-        if (!active) return;
-        setAdminAccess(data.admin || null);
-        localStorage.setItem("admin_access", JSON.stringify(data.admin || {}));
-      })
-      .catch(() => { if (active) setAdminAccess(null); });
-    return () => { active = false; };
-  }, [admin, location.pathname]);
 
   useEffect(() => {
     if (!adminNotificationsOpen) return undefined;
@@ -868,12 +863,14 @@ export default function Navbar({ admin = false }) {
   const isActive = (path) => location.pathname === path;
 
   async function handleAdminLogout() {
-    try { await apiRequest("/admin/logout", { method: "POST" }); } catch (error) { console.error("Admin logout error:", error.message); }
-    localStorage.removeItem("admin_session_active");
-    localStorage.removeItem("admin_access");
-    localStorage.removeItem("admin_token");
-    setAdminAccess(null);
-    navigate("/admin/login", { replace: true });
+    try {
+      await apiRequest("/admin/logout", { method: "POST" });
+      publishAdminAccess(null);
+      navigate("/admin/login", { replace: true });
+    } catch (error) {
+      if (error.status === 401) { publishAdminAccess(null); navigate("/admin/login", {replace:true}); }
+      else window.alert(error.message || "Logout could not be confirmed. Please retry.");
+    }
   }
 
   const adminLinks = ADMIN_LINKS.filter(({ module, action = "view", masterOnly }) => canView(module, action) && (!masterOnly || adminAccess?.role === "master")).map(({ to, label, icon: Icon, exact }) => {

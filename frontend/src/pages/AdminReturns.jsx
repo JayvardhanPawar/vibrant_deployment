@@ -6,7 +6,7 @@ import Navbar from "../components/Navbar";
 const statuses = [
   "all", "requested", "pickup_pending", "pickup_assigned", "picked_up",
   "in_transit", "received_at_warehouse", "inspection_failed", "refund_pending",
-  "refund_processing", "replacement_pending", "completed", "rejected"
+  "refund_processing", "replacement_pending", "replacement_delivered", "completed", "rejected"
 ];
 
 const label = value =>
@@ -49,14 +49,11 @@ const getISTDateKey = value => {
   return date ? new Intl.DateTimeFormat("en-CA", { timeZone: IST_TIME_ZONE }).format(date) : "";
 };
 
-const returnValue = item =>
-  (item.items || []).reduce(
-    (sum, row) => sum + Number(row.unit_price || 0) * Number(row.quantity || 0),
-    0
-  );
+const returnValue = item => item.refund_estimate == null ? null : Number(item.refund_estimate);
+const returnValueLabel = item => returnValue(item) == null ? "Unavailable" : money(returnValue(item));
 
 const badgeClass = status =>
-  status === "completed" ? "completed"
+  ["completed", "replacement_delivered"].includes(status) ? "completed"
     : status === "rejected" || status === "inspection_failed" ? "" : "open-state";
 
 const css = `
@@ -278,7 +275,7 @@ export default function AdminReturns() {
               >
                 <span>{title}</span>
                 <strong>{list.length}</strong>
-                <small>{money(list.reduce((sum, item) => sum + returnValue(item), 0))}</small>
+                <small>{money(list.reduce((sum, item) => sum + (returnValue(item) ?? 0), 0))}{list.some(item => returnValue(item) == null) ? " (known values only)" : ""}</small>
               </button>
             );
           })}
@@ -376,7 +373,7 @@ export default function AdminReturns() {
                           {label(item.return_status)}
                         </span>
                       </span>
-                      <span className="cod-amount">{money(returnValue(item))}</span>
+                      <span className="cod-amount">{returnValueLabel(item)}</span>
                       <span className="cod-chevron" aria-hidden="true" />
                     </button>
 
@@ -424,7 +421,7 @@ export default function AdminReturns() {
                             title="Items"
                             rows={[
                               ...(item.items || []).map(row => [row.product_name, `× ${row.quantity}`]),
-                              ["Return value", money(returnValue(item))]
+                              ["Merchandise value (GST included)", returnValueLabel(item)]
                             ]}
                           />
                         </div>

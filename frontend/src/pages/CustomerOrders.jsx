@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
+import RazorpayPayment from "../components/RazorpayPayment";
 import { customerApiRequest, getCustomerToken } from "../services/customerApi";
 
 /* ---------- UI styles only (red & white theme) ---------- */
@@ -217,7 +218,7 @@ const FILTERS = [
   { id: "cancelled", name: "Cancelled", match: (o) => CLOSED.includes(lower(o.order_status)) },
 ];
 
-function OrderCard({ order: o }) {
+function OrderCard({ order: o, onPaymentUpdate }) {
   const step = STEP_INDEX[lower(o.order_status)];
   const ret = returnBadge(o);
 
@@ -248,12 +249,6 @@ function OrderCard({ order: o }) {
         </ol>
       )}
 
-      {o.shipping_status === "quoted" && o.quote_response === "pending" && (
-        <div className="co-refund">
-          Shipping quote received. Open the order to approve or reject it.
-        </div>
-      )}
-
       {o.refund_status && (
         <div className="co-refund">
           <strong>Refund: {label(o.refund_status)}</strong>
@@ -271,6 +266,9 @@ function OrderCard({ order: o }) {
             <br />
             {String(o.payment_method || "").toUpperCase()} · {label(o.payment_status)}
           </span>
+          {o.order_status === "cancelled" && o.payment_method === "razorpay" && o.payment_status === "paid" &&
+            <p>Payment received on cancelled order. Contact support for refund.</p>}
+          <RazorpayPayment order={o} buttonClass="co-btn" onUpdate={(patch) => onPaymentUpdate(o.id, patch)} />
         </div>
         <Link
           to={`/account/orders/${o.id}`}
@@ -377,7 +375,8 @@ export default function CustomerOrders() {
 
             {visible.length ? (
               <div className="co-list">
-                {visible.map((o) => <OrderCard key={o.id} order={o} />)}
+                {visible.map((o) => <OrderCard key={o.id} order={o}
+                  onPaymentUpdate={(id, patch) => setOrders(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row))} />)}
               </div>
             ) : (
               <section className="co-empty">

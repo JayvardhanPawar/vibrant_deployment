@@ -5,11 +5,9 @@ import {
 } from "lucide-react";
 
 import Navbar from "../components/Navbar";
+import { apiRequest } from "../services/api";
+import { downloadCsv } from "../utils/reportCsv";
 
-const API_BASE_URL = (
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api"
-).replace(/\/+$/, "");
-const API_URL = `${API_BASE_URL}/orders/admin/delivery-staff-report`;
 const IST_TIME_ZONE = "Asia/Kolkata";
 
 function parseISTDate(value) {
@@ -73,17 +71,8 @@ export default function AdminDeliveryStaffReport() {
   const load = async () => {
     setLoading(true); setError("");
     try {
-      const response = await fetch(API_URL, { credentials: "include" });
-      const responseText = await response.text();
-      let data;
-      try {
-        data = responseText ? JSON.parse(responseText) : {};
-      } catch {
-        throw new Error(
-          `The report API returned a non-JSON response (HTTP ${response.status}). Check that the backend route is added and the API URL points to the backend.`
-        );
-      }
-      if (!response.ok) throw new Error(data.message || `Unable to load report (HTTP ${response.status})`);
+      const data = await apiRequest("/orders/admin/delivery-staff-report");
+      if (!Array.isArray(data.records)) throw new Error("Delivery staff report endpoint did not return report records.");
       setRecords(data.records || []); setStaff(data.staff || []);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
@@ -125,9 +114,10 @@ export default function AdminDeliveryStaffReport() {
   const exportCsv = () => {
     const rows = [["Staff","Reference","Type","Customer","Assigned Date","Status"],
       ...filtered.map(x => [x.staff_name,x.reference,x.delivery_type,x.customer_name,formatDate(x.assigned_at),label(x.report_status)])];
-    const csv = rows.map(row => row.map(v => `"${String(v ?? "").replaceAll('"','""')}"`).join(",")).join("\r\n");
-    const url = URL.createObjectURL(new Blob([csv], {type:"text/csv;charset=utf-8"}));
-    const a = document.createElement("a"); a.href=url; a.download="delivery-staff-report.csv"; a.click(); URL.revokeObjectURL(url);
+    downloadCsv("delivery-staff-report.csv", [
+      ["Assignment-date report (IST)", "From", from || "All", "To", to || "All"], [],
+      ...rows
+    ]);
   };
 
   const Stat = ({title,value,Icon}) => (

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
   ShoppingCart,
@@ -12,13 +13,14 @@ import {
 import Navbar from "../components/Navbar";
 import { useCart } from "../context/CartContext";
 import { API_URL } from "../services/api";
+import { calculateLineTotals, maxQuantity } from "../utils/cartUtils";
 
 const css = `
 .cart-page {
   --red-1: #e11d2e;
   --red-2: #b3121f;
   --red-3: #7a0b14;
-  --red-soft: #ffffff;
+  --red-soft: #fdebed;
   --line: #f1dcde;
   --ink: #2f1a1d;
   --muted: #75585c;
@@ -329,6 +331,18 @@ const css = `
   transform: translateY(-2px);
   filter: brightness(1.07);
 }
+.cart-page .cart-checkout-btn:disabled {
+  opacity: .55; cursor: not-allowed; border: 0; transform: none; filter: none;
+}
+.cart-page .cart-update-box {
+  margin: 0 0 18px; padding: 12px 16px; background: #fff6f6;
+  border: 1px solid var(--line); border-radius: 12px; color: var(--ink);
+  font-size: 13px; line-height: 1.5;
+}
+.cart-page .cart-update-box button {
+  background: white; border: 1px solid var(--red-2); color: var(--red-2);
+  border-radius: 8px; padding: 7px 12px; font-weight: 700; cursor: pointer;
+}
 .cart-page .cart-mobile-bar { display: none; }
 
 /* ---------- Empty ---------- */
@@ -373,6 +387,31 @@ const css = `
   outline-offset: 2px;
 }
 .cart-page .cart-quantity button:focus-visible { outline-offset: -3px; }
+
+/* ---------- Refined layout ---------- */
+.cart-page { font-variant-numeric: tabular-nums; }
+.cart-page .cart-heading h1,
+.cart-page .cart-summary h2,
+.cart-page .cart-empty h2,
+.cart-page .cart-summary-total strong { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; }
+.cart-page .cart-heading h1 { letter-spacing: 0; }
+.cart-page .cart-heading-side { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.cart-page .cart-progress { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.cart-page .cart-progress li { display: flex; align-items: center; gap: 7px; padding: 5px 12px 5px 5px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--muted); }
+.cart-page .cart-progress span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--red-soft); color: var(--red-2); font-weight: 800; }
+.cart-page .cart-progress .is-current { background: var(--red-2); border-color: var(--red-2); color: #fff; font-weight: 700; }
+.cart-page .cart-progress .is-current span { background: #fff; }
+.cart-page .cart-update-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 12px 10px 16px; background: #fff; }
+.cart-page .cart-update-box p { flex: 1 1 200px; margin: 0; }
+.cart-page .cart-update-box.is-alert { background: var(--red-soft); border-color: #e9b4b9; color: var(--red-3); }
+.cart-page .cart-item-image { border: 1px solid var(--line); }
+.cart-page .cart-item-price { color: var(--ink); }
+.cart-page .cart-item-footer { padding-top: 12px; border-top: 1px solid var(--line); }
+.cart-page .cart-summary-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 18px; }
+.cart-page .cart-summary-head h2 { margin: 0; }
+.cart-page .cart-summary-head span { padding: 4px 11px; border-radius: 999px; background: var(--red-soft); color: var(--red-2); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.cart-page .cart-summary-row { align-items: baseline; }
+.cart-page .cart-summary-total { align-items: baseline; border-top-style: solid; }
 
 /* ---------- Tablet and below ---------- */
 @media (max-width: 900px) {
@@ -421,6 +460,7 @@ const css = `
     border-top: 1px solid var(--line);
   }
   .cart-page .cart-summary { padding: 18px; }
+  .cart-page .cart-progress { display: none; }
   .cart-page .cart-summary .cart-checkout-btn { display: none; }
 }
 @media (max-width: 360px) {
@@ -448,14 +488,28 @@ export default function CartPage() {
   const {
     cart,
     cartCount,
-    cartTotal,
+    cartBaseTotal,
+    cartGstTotal,
     cartDeliveryTotal,
+    cartGrandTotal,
+    cartHasUnavailable,
+    canPayCOD,
+    canPayOnline,
+    cartSyncState,
+    cartSyncError,
+    cartNotice,
+    refreshCart,
     updateQuantity,
     removeFromCart,
   } = useCart();
 
-  const grandTotal = cartTotal + cartDeliveryTotal;
+  const grandTotal = cartGrandTotal;
   const itemLabel = cartCount === 1 ? "item" : "items";
+
+  useEffect(() => { void refreshCart(); }, [refreshCart]);
+
+  const incompatiblePayments = !cartHasUnavailable && !canPayCOD && !canPayOnline;
+  const checkoutDisabled = cartSyncState !== "ready" || cartHasUnavailable || incompatiblePayments;
 
   return (
     <div className="cart-page">
@@ -471,10 +525,19 @@ export default function CartPage() {
             </p>
           </div>
 
-          <Link to="/" className="cart-continue-link">
-            <ArrowLeft size={17} />
-            Continue Shopping
-          </Link>
+          <div className="cart-heading-side">
+            {cart.length > 0 && (
+              <ol className="cart-progress" aria-label="Checkout progress">
+                <li className="is-current" aria-current="step"><span>1</span>Cart</li>
+                <li><span>2</span>Checkout</li>
+                <li><span>3</span>Confirmation</li>
+              </ol>
+            )}
+            <Link to="/" className="cart-continue-link">
+              <ArrowLeft size={17} />
+              Continue Shopping
+            </Link>
+          </div>
         </div>
 
         {cart.length === 0 ? (
@@ -491,10 +554,27 @@ export default function CartPage() {
           </div>
         ) : (
           <>
+            <div className={`cart-update-box${cartSyncError || cartHasUnavailable || incompatiblePayments ? " is-alert" : ""}`}>
+              {cartSyncState === "checking" ? (
+                <span role="status">Checking current prices and stock…</span>
+              ) : (
+                <>
+                  {cartSyncError && <p role="alert">{cartSyncError}</p>}
+                  {cartNotice && <p role="status">{cartNotice}</p>}
+                  {cartHasUnavailable && <p role="alert">Remove unavailable products before checkout.</p>}
+                  {incompatiblePayments && <p role="alert">These products require different payment methods. Place separate orders.</p>}
+                  {cartSyncState === "ready" && !cartNotice && !cartHasUnavailable && !incompatiblePayments && (
+                    <p>Cart checked against the current product catalogue.</p>
+                  )}
+                  <button type="button" onClick={refreshCart}>Refresh cart</button>
+                </>
+              )}
+            </div>
             <div className="cart-layout">
               <section className="cart-items" aria-label="Cart items">
                 {cart.map((item, index) => {
                   const lowStock = item.stock_quantity <= 5;
+                  const line = calculateLineTotals(item);
 
                   return (
                     <article
@@ -532,16 +612,16 @@ export default function CartPage() {
                         </div>
 
                         <span className="cart-item-price">
-                          {money(item.price)} each
+                          {money(item.price)} each{Number(item.price_includes_gst) === 0 ? " (excl. GST)" : ""}
                         </span>
 
                         <div className="cart-item-meta">
                           <span
                             className={`cart-chip${lowStock ? " is-low" : ""}`}
                           >
-                            {lowStock
+                            {item.unavailable || (lowStock
                               ? `Only ${item.stock_quantity} left`
-                              : `${item.stock_quantity} available`}
+                              : `${item.stock_quantity} available`)}
                           </span>
 
                           <span className="cart-chip">
@@ -560,7 +640,7 @@ export default function CartPage() {
                             onClick={() =>
                               updateQuantity(item.id, item.quantity - 1)
                             }
-                            disabled={item.quantity <= 1}
+                            disabled={Boolean(item.unavailable) || item.quantity <= 1}
                             aria-label="Decrease quantity"
                           >
                             <Minus size={15} />
@@ -573,7 +653,7 @@ export default function CartPage() {
                             onClick={() =>
                               updateQuantity(item.id, item.quantity + 1)
                             }
-                            disabled={item.quantity >= item.stock_quantity}
+                            disabled={Boolean(item.unavailable) || item.quantity >= maxQuantity(item)}
                             aria-label="Increase quantity"
                           >
                             <Plus size={15} />
@@ -581,7 +661,7 @@ export default function CartPage() {
                         </div>
 
                         <strong className="cart-item-total">
-                          {money(item.price * item.quantity)}
+                          {item.unavailable ? "Unavailable" : money(line.subtotal)}
                         </strong>
                       </div>
                     </article>
@@ -590,14 +670,23 @@ export default function CartPage() {
               </section>
 
               <aside className="cart-summary">
-                <h2>Order Summary</h2>
+                <div className="cart-summary-head">
+                  <h2>Order Summary</h2>
+                  <span>{cartCount} {itemLabel}</span>
+                </div>
 
                 <div className="cart-summary-row">
                   <span>
-                    Subtotal ({cartCount} {itemLabel})
+                    Items subtotal
                   </span>
-                  <strong>{money(cartTotal)}</strong>
+                  <strong>{money(cartBaseTotal)}</strong>
                 </div>
+
+                {cartGstTotal > 0 && (
+                  <div className="cart-summary-row">
+                    <span>Additional GST</span><strong>{money(cartGstTotal)}</strong>
+                  </div>
+                )}
 
                 <div className="cart-summary-row">
                   <span>Delivery charges</span>
@@ -613,14 +702,15 @@ export default function CartPage() {
 
                 <p className="cart-summary-note">
                   <Truck size={17} />
-                  Delivery is each product's delivery charge multiplied by its
-                  quantity.
+                  GST is included where applicable. Delivery charges are calculated
+                  per product and quantity. Unavailable items are excluded from totals.
                 </p>
 
-                <Link to="/checkout" className="cart-checkout-btn">
-                  Proceed to Checkout
-                  <ArrowRight size={17} />
-                </Link>
+                {checkoutDisabled ? (
+                  <button type="button" className="cart-checkout-btn" disabled>Proceed to Checkout <ArrowRight size={17} /></button>
+                ) : (
+                  <Link to="/checkout" className="cart-checkout-btn">Proceed to Checkout <ArrowRight size={17} /></Link>
+                )}
               </aside>
             </div>
 
@@ -630,10 +720,11 @@ export default function CartPage() {
                 <strong>{money(grandTotal)}</strong>
               </div>
 
-              <Link to="/checkout" className="cart-checkout-btn">
-                Checkout
-                <ArrowRight size={17} />
-              </Link>
+              {checkoutDisabled ? (
+                <button type="button" className="cart-checkout-btn" disabled>Checkout <ArrowRight size={17} /></button>
+              ) : (
+                <Link to="/checkout" className="cart-checkout-btn">Checkout <ArrowRight size={17} /></Link>
+              )}
             </div>
           </>
         )}

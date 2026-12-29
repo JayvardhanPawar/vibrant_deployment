@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Fragment, useEffect, useState } from "react";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { apiRequest } from "./services/api";
+import useAdminPermissions, { publishAdminAccess } from "./hooks/useAdminPermissions";
+import { getCustomerToken, subscribeCustomerSession } from "./services/customerApi";
 import { CartProvider } from "./context/CartContext";
 import ResetPassword from "./pages/ResetPassword";
 import Home from "./pages/Home";
@@ -54,34 +56,58 @@ function AccessDenied({ admin }) {
 
 function ProtectedRoute({ children, moduleKey, anyModuleKeys, masterOnly = false }) {
   const [status, setStatus] = useState("checking");
-  const [admin, setAdmin] = useState(null);
+  const [retry, setRetry] = useState(0);
+  const { admin, can, isMaster } = useAdminPermissions();
   useEffect(() => {
-    let mounted = true;
-    apiRequest("/admin/me")
-      .then((data) => {
+    let mounted = true, controller = null;
+    setStatus("checking");
+    const refresh = async (quiet = false) => {
+      if (!mounted || (quiet && document.hidden) || controller) return;
+      controller = new AbortController();
+      try {
+        const result = await apiRequest("/admin/me", { signal: controller.signal, cache: "no-store" });
         if (!mounted) return;
-        const currentAdmin = data.admin || {};
-        setAdmin(currentAdmin);
-        localStorage.setItem("admin_session_active", "1");
-        localStorage.setItem("admin_access", JSON.stringify(currentAdmin));
-        const moduleAccess = anyModuleKeys?.length
-          ? anyModuleKeys.some((key) => currentAdmin.role === "master" || currentAdmin.permissions?.[key]?.view === true)
-          : (!moduleKey || currentAdmin.role === "master" || currentAdmin.permissions?.[moduleKey]?.view === true);
-        const permitted = moduleAccess && (!masterOnly || currentAdmin.role === "master");
-        setStatus(permitted ? "valid" : "denied");
-      })
-      .catch(() => {
-        if (mounted) {
-          localStorage.removeItem("admin_session_active");
-          localStorage.removeItem("admin_access");
-          setStatus("invalid");
-        }
-      });
-    return () => { mounted = false; };
-  }, [moduleKey, anyModuleKeys, masterOnly]);
-  if (status === "checking") return <div style={{ padding: 32, textAlign: "center" }}>Checking admin access...</div>;
-  if (status === "denied") return <AccessDenied admin={admin} />;
-  return status === "valid" ? children : <Navigate to="/admin/login" replace />;
+        if (!result.admin?.id) throw new Error("Invalid admin session response.");
+        publishAdminAccess(result.admin);
+        setStatus("valid");
+      } catch (error) {
+        if (!mounted) return;
+        publishAdminAccess(null);
+        setStatus(error.status === 401 || error.status === 403 ? "invalid" : "unavailable");
+      } finally { controller = null; }
+    };
+    refresh();
+    const timer = setInterval(() => refresh(true), 30000);
+    const focus = () => refresh(true);
+    window.addEventListener("focus", focus);
+    document.addEventListener("visibilitychange", focus);
+    return () => { mounted = false; controller?.abort(); clearInterval(timer); window.removeEventListener("focus",focus); document.removeEventListener("visibilitychange",focus); };
+  }, [moduleKey, anyModuleKeys, masterOnly, retry]);
+  if (status === "checking") return <div style={{padding:32,textAlign:"center"}}>Checking admin access...</div>;
+  if (status === "unavailable") return <div style={{padding:32,textAlign:"center"}}><p>Unable to verify admin access. Please retry.</p><button onClick={()=>setRetry(v=>v+1)}>Retry</button></div>;
+  if (status === "invalid" || !admin) return <Navigate to="/admin/login" replace />;
+  const permitted = (!masterOnly || isMaster) && (anyModuleKeys?.length ? anyModuleKeys.some(key=>can(key)) : !moduleKey || can(moduleKey));
+  return permitted ? children : <AccessDenied admin={admin} />;
+}
+
+function CustomerProtectedRoute({ children }) {
+  const location = useLocation();
+  const [token, setToken] = useState(getCustomerToken);
+
+  useEffect(() => {
+    const sync = () => setToken(getCustomerToken());
+    const unsubscribe = subscribeCustomerSession(sync);
+    sync();
+    return unsubscribe;
+  }, []);
+
+  if (!token) {
+    const destination = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(destination)}`} replace />;
+  }
+
+  // Remount the protected screen if another customer signs in in a second tab.
+  return <Fragment key={token}>{children}</Fragment>;
 }
 
 function DeliveryProtectedRoute({ children }) {
@@ -103,13 +129,13 @@ export default function App() {
     <Route path="/products" element={<Products />} />
     <Route path="/products/:id" element={<ProductDetail />} />
     <Route path="/cart" element={<CartPage />} />
-    <Route path="/checkout" element={<Checkout />} />
+    <Route path="/checkout" element={<CustomerProtectedRoute><Checkout /></CustomerProtectedRoute>} />
 
     <Route path="/login" element={<CustomerLogin />} />
     <Route path="/register" element={<CustomerRegister />} />
-    <Route path="/account" element={<CustomerAccount />} />
-    <Route path="/account/orders" element={<CustomerOrders />} />
-    <Route path="/account/orders/:id" element={<CustomerOrderDetail />} />
+    <Route path="/account" element={<CustomerProtectedRoute><CustomerAccount /></CustomerProtectedRoute>} />
+    <Route path="/account/orders" element={<CustomerProtectedRoute><CustomerOrders /></CustomerProtectedRoute>} />
+    <Route path="/account/orders/:id" element={<CustomerProtectedRoute><CustomerOrderDetail /></CustomerProtectedRoute>} />
     <Route path="/contact" element={<Contact />} />
 
     <Route path="/admin/login" element={<AdminLogin />} />

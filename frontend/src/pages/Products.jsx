@@ -592,7 +592,7 @@ function ProductImage({ product }) {
   );
 }
 
-function ProductCard({ product, added, onAdd }) {
+function ProductCard({ product, added, onAdd, cartMessage }) {
   const stock = Number(product.stock_quantity || 0);
   const price = Number(product.price || 0);
   const mrp = Number(product.mrp || 0);
@@ -622,6 +622,7 @@ function ProductCard({ product, added, onAdd }) {
           <strong>{money(price)}</strong>
           {discounted && <del>{money(mrp)}</del>}
         </div>
+        {Number(product.price_includes_gst ?? 1) === 0 && <small>GST extra</small>}
         <p className={`catalog-stock ${stockClass}`}>
           {stock <= 0 ? "Out of stock" : "In stock"}
         </p>
@@ -637,6 +638,7 @@ function ProductCard({ product, added, onAdd }) {
             {added ? <Check size={16} /> : <ShoppingCart size={16} />}
             {stock <= 0 ? "Out of stock" : added ? "Added" : "Add to cart"}
           </button>
+          {cartMessage && <p role="alert" className="catalog-stock out-stock">{cartMessage}</p>}
         </div>
       </div>
     </article>
@@ -667,6 +669,7 @@ export default function Products() {
   }));
   const [sort, setSort] = useState("newest");
   const [addedProductId, setAddedProductId] = useState(null);
+  const [cartFeedback, setCartFeedback] = useState(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const addedTimer = useRef(null);
@@ -816,9 +819,15 @@ export default function Products() {
   }
 
   function handleAddToCart(product) {
-    addToCart(product);
-    setAddedProductId(product.id);
+    const result = addToCart(product);
     clearTimeout(addedTimer.current);
+    if (!result.ok) {
+      setAddedProductId(null);
+      setCartFeedback({ id: product.id, message: result.message });
+      return;
+    }
+    setCartFeedback(null);
+    setAddedProductId(product.id);
     addedTimer.current = setTimeout(() => setAddedProductId(null), 1800);
   }
 
@@ -1043,6 +1052,7 @@ export default function Products() {
                     key={product.id}
                     product={product}
                     added={addedProductId === product.id}
+                    cartMessage={cartFeedback?.id === product.id ? cartFeedback.message : ""}
                     onAdd={handleAddToCart}
                   />
                 ))}

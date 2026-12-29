@@ -248,12 +248,8 @@ export default function CustomerAccount() {
       );
 
     } catch (err) {
-      if (
-        err.message.toLowerCase().includes("token") ||
-        err.message.toLowerCase().includes("session")
-      ) {
-        clearCustomerSession();
-        navigate("/login", { replace: true });
+      if (err.status === 401) {
+        // customerApi clears the invalid session and App redirects to login.
         return;
       }
 
@@ -665,11 +661,6 @@ export default function CustomerAccount() {
                         </Link>
                       </div>
 
-                      {order.shipping_status === "quoted" && order.quote_response === "pending" && (
-                        <p className="ac-notice">
-                          Shipping quote received. Open the order to approve or reject it.
-                        </p>
-                      )}
                     </li>
                   ))}
                 </ul>

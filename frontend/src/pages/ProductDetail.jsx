@@ -895,6 +895,7 @@ export default function ProductDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [addedToCart, setAddedToCart] = useState(false);
+  const [cartMessage, setCartMessage] = useState("");
 
   const addedTimer = useRef(null);
   useEffect(() => () => clearTimeout(addedTimer.current), []);
@@ -902,7 +903,13 @@ export default function ProductDetail() {
   function handleAddToCart() {
     if (!product) return;
 
-    addToCart(product);
+    const result = addToCart(product);
+    if (!result.ok) {
+      setAddedToCart(false);
+      setCartMessage(result.message);
+      return;
+    }
+    setCartMessage("");
     setAddedToCart(true);
 
     clearTimeout(addedTimer.current);
@@ -1128,7 +1135,7 @@ export default function ProductDetail() {
                 {discount > 0 && <span className="pd-off">{discount}% off</span>}
               </div>
 
-              <small>Inclusive of applicable taxes</small>
+              <small>{Number(product.price_includes_gst ?? 1) === 0 ? "Exclusive of GST" : "Inclusive of applicable taxes"}</small>
             </div>
 
             <div
@@ -1170,6 +1177,7 @@ export default function ProductDetail() {
                 Continue Shopping
               </Link>
             </div>
+            {cartMessage && <p role="alert" style={{ color: "#b42332", fontSize: 13 }}>{cartMessage}</p>}
             <div className="pd-policy">
               {Number(product.refund_enabled) === 1 && (
                 <span className="pd-policy-item">Refund available within {Number(product.refund_days ?? 7)} days of delivery</span>

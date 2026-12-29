@@ -75,6 +75,10 @@ const css = `
 .al-stat { background:#ffffff1f; border:1px solid #ffffff33; border-radius:14px; padding:11px 18px; min-width:112px; }
 .al-stat b { display:block; font-size:22px; }
 .al-stat span { font-size:11px; opacity:.85; text-transform:uppercase; letter-spacing:1px; }
+.al-tabs { display:flex; gap:8px; padding:6px; width:max-content; max-width:100%; background:#fff; border:1px solid #f0e0e3; border-radius:14px; margin:0 0 16px; }
+.al-tab { border:0; border-radius:10px; padding:11px 20px; background:transparent; color:#80666a; font:inherit; font-weight:800; cursor:pointer; }
+.al-tab.active { color:#fff; background:linear-gradient(120deg,#e8243a,#a81221); box-shadow:0 5px 14px #c5152922; }
+.al-tab:focus-visible { outline:3px solid #e11d2e66; outline-offset:2px; }
 .al-card { background:#fff; border:1px solid #f0e0e3; border-radius:20px; box-shadow:0 8px 28px #5a101a0d; margin-bottom:18px; }
 .al-filters { padding:20px; }
 .al-head { display:flex; align-items:center; gap:8px; font-weight:800; margin-bottom:14px; }
@@ -169,13 +173,14 @@ export default function AdminAuditLogs() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(null);
+  const [eventTab, setEventTab] = useState("activity");
   const requestSequence = useRef(0);
 
   const load = useCallback(async () => {
     const requestId = ++requestSequence.current;
     setLoading(true); setError("");
     try {
-      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      const params = new URLSearchParams({ page: String(page), limit: String(limit), event_type: eventTab });
       Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
       const data = await apiRequest(`/admin/audit-logs?${params.toString()}`, { cache: "no-store" });
       if (requestId !== requestSequence.current) return;
@@ -192,7 +197,7 @@ export default function AdminAuditLogs() {
     } finally {
       if (requestId === requestSequence.current) setLoading(false);
     }
-  }, [filters, page, limit]);
+  }, [filters, page, limit, eventTab]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -239,6 +244,11 @@ export default function AdminAuditLogs() {
         </div>
       </section>
 
+      <div className="al-tabs" role="tablist" aria-label="Audit log type">
+        <button type="button" role="tab" aria-selected={eventTab === "activity"} className={`al-tab ${eventTab === "activity" ? "active" : ""}`} onClick={() => { setEventTab("activity"); setPage(1); setSelected(null); }}>Activity Logs</button>
+        <button type="button" role="tab" aria-selected={eventTab === "access"} className={`al-tab ${eventTab === "access" ? "active" : ""}`} onClick={() => { setEventTab("access"); setPage(1); setSelected(null); }}>Access Logs</button>
+      </div>
+
       <section className="al-card al-filters">
         <div className="al-head"><SlidersHorizontal size={17} color="#d91f30"/> Filters</div>
         <form onSubmit={apply} className="al-grid">
@@ -264,7 +274,7 @@ export default function AdminAuditLogs() {
 
       <section className="al-card" style={{ overflow: "hidden" }}>
         <div className="al-toolbar">
-          <div><strong style={{ fontSize: 16 }}>All activity</strong><div className="al-muted">{result.total.toLocaleString("en-IN")} records found</div></div>
+          <div><strong style={{ fontSize: 16 }}>{eventTab === "access" ? "Access logs" : "Activity logs"}</strong><div className="al-muted">{result.total.toLocaleString("en-IN")} records found</div></div>
           <button type="button" className="al-btn" onClick={load} disabled={loading}><RefreshCw size={15} className={loading ? "al-spin" : ""}/> Refresh</button>
         </div>
         {error && <div className="al-error" role="alert"><AlertCircle size={18}/>{error}</div>}

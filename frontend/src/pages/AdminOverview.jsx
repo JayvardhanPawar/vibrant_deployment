@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity, AlertTriangle, Banknote,
@@ -8,6 +8,7 @@ import {
 import Navbar from "../components/Navbar";
 import { apiRequest } from "../services/api";
 import useAdminPermissions from "../hooks/useAdminPermissions";
+import { istDate } from "../utils/reportCsv";
 
 const styles = `
 .vdo { min-height:100vh; color:#3b1f23; background:radial-gradient(900px 420px at 100% -80px,rgba(225,29,46,.07),transparent 70%),#fffafa; font-family:"DM Sans",system-ui,sans-serif; }
@@ -68,7 +69,7 @@ const styles = `
 .vdo-grid .vdo-card { position:relative; overflow:hidden; border-top:4px solid var(--c); transition:transform .2s, box-shadow .2s; }
 .vdo-grid .vdo-card:hover { transform:translateY(-4px); box-shadow:0 18px 34px rgba(90,16,26,.12); }
 .vdo-grid .vdo-icon { color:var(--c); background:color-mix(in srgb,var(--c) 12%,#fff); width:44px; height:44px; border-radius:14px; }
-.vdo-grid .vdo-value { color:#3b1f23; }
+.vdo-grid .vdo-value { color:#3b1f23; overflow-wrap:anywhere; }
 .vdo-bar-col { position:relative; border-radius:8px; }
 .vdo-bar-col:hover { background:#fff3f4; }
 .vdo-bar-col:hover .vdo-bar { filter:brightness(1.15); }
@@ -100,11 +101,10 @@ const styles = `
 @media(prefers-reduced-motion:reduce){.vdo *{animation:none!important;transition:none!important}}
 `;
 
-const money = (value) => `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+const money = (value) => `₹${Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const number = (value) => Number(value || 0).toLocaleString("en-IN");
-const localISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const todayISO = () => localISO(new Date());
-const startISO = () => { const d = new Date(); d.setDate(d.getDate() - 29); return localISO(d); };
+const todayISO = () => istDate();
+const startISO = () => new Date(Date.parse(istDate() + "T00:00:00Z") - 29 * 86400000).toISOString().slice(0,10);
 const REFRESH_MS = 60 * 1000;
 const statusColors = { delivered: "#16a05d", cancelled: "#d91f30", pending: "#e9a100", confirmed: "#2b6fd6", processing: "#7b4ddb", shipped: "#0e9aa7", out_for_delivery: "#f06a1d" };
 const spare = ["#8a5a62", "#c2417a", "#5c7c2f", "#4b5bbd"];
@@ -126,23 +126,36 @@ export default function AdminOverview() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState(null);
+  const requestRef = useRef(null);
 
   const load = useCallback(async (quiet = false) => {
+    if (!from || !to || from > to || to > todayISO() ||
+        (Date.parse(to) - Date.parse(from)) / 86400000 + 1 > 366) {
+      requestRef.current?.abort();
+      setError("Select a valid date range of up to 366 days.");
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    quiet ? setRefreshing(true) : setLoading(true);
+    setError("");
     try {
-      quiet ? setRefreshing(true) : setLoading(true);
-      setError("");
-      const result = await apiRequest(`/reports/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+      const result = await apiRequest(`/reports/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!result.reconciliation) throw new Error("Install the Phase 5 backend reports files first.");
       setData(result);
       setUpdatedAt(new Date());
     } catch (err) {
-      setError(err.message || "Unable to load dashboard analytics.");
+      if (!controller.signal.aborted) setError(err.message || "Unable to load dashboard analytics.");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!controller.signal.aborted) { setLoading(false); setRefreshing(false); }
     }
   }, [from, to]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return () => requestRef.current?.abort(); }, [load]);
 
   // Auto-refresh every minute. Skips while the tab is hidden and catches up on return.
   useEffect(() => {
@@ -160,14 +173,14 @@ export default function AdminOverview() {
   const cod = data?.cod_collections || {};
   const statuses = data?.order_statuses || [];
   const daily = data?.daily_sales || [];
-  const payments = data?.payments || [];
+  const reconciliation = data?.reconciliation || {};
+  const applied = data?.filters;
   const delivery = data?.delivery || [];
   const topProducts = data?.top_products || [];
 
   const maxSales = useMemo(() => Math.max(1, ...daily.map(x => Number(x.order_value || 0))), [daily]);
   const pendingOrders = statuses.filter(x => !["delivered", "cancelled"].includes(String(x.status || "").toLowerCase())).reduce((n,x) => n + Number(x.total || 0), 0);
-  const onlinePaid = payments.filter(x => String(x.payment_status || "").toLowerCase() === "paid").reduce((n,x) => n + Number(x.amount || 0), 0);
-  const paymentCount = payments.reduce((n,x) => n + Number(x.total_orders || 0), 0);
+
 
   const slices = statuses.map((item, i) => ({
     name: String(item.status || "Unknown"),
@@ -188,7 +201,7 @@ export default function AdminOverview() {
     <main className="vdo-wrap">
       <header className="vdo-head">
         <div><h1>Business Overview</h1><p>Your store performance at a glance.</p>
-          <p style={{fontSize:12}}>Auto-refreshes every minute{updatedAt ? ` · Last updated ${updatedAt.toLocaleTimeString("en-IN")}` : ""}</p></div>
+          <p style={{fontSize:12}}>Auto-refreshes every minute{updatedAt ? ` · Last updated ${updatedAt.toLocaleTimeString("en-IN", {timeZone:"Asia/Kolkata"}) + " IST"}` : ""}</p></div>
         <div className="vdo-actions">
           <label className="vdo-select"><CalendarDays size={14} style={{verticalAlign:"middle",marginRight:7}}/><input aria-label="From date" type="date" value={from} max={to} onChange={e=>setFrom(e.target.value)} /></label>
           <label className="vdo-select"><span style={{marginRight:7}}>To</span><input aria-label="To date" type="date" value={to} min={from} max={todayISO()} onChange={e=>setTo(e.target.value)} /></label>
@@ -196,13 +209,13 @@ export default function AdminOverview() {
         </div>
       </header>
 
-      {error && <div className="vdo-alert"><AlertTriangle size={16} style={{verticalAlign:"middle",marginRight:8}}/>{error} <button className="vdo-btn" onClick={()=>load()}>Retry</button></div>}
-      {loading && !data ? <div className="vdo-loading"><RefreshCw size={18}/> Loading business analytics…</div> : <>
+      {error && <div className="vdo-alert"><AlertTriangle size={16} style={{verticalAlign:"middle",marginRight:8}}/>{error}{data ? " Showing the last loaded date range." : ""} <button className="vdo-btn" onClick={()=>load()}>Retry</button></div>}
+      {loading && !data ? <div className="vdo-loading"><RefreshCw size={18}/> Loading business analytics…</div> : data ? <>
         <section className="vdo-grid">
-          <Metric icon={Wallet} label="Collected revenue" color="#16a05d" value={money(sales.collected_revenue)} note="Paid orders in selected period"/>
+          <Metric icon={Wallet} label="Net recorded receipts" color="#16a05d" value={money(reconciliation.net_received)} note="Gross receipts minus completed refunds"/>
           <Metric icon={ShoppingBag} label="Total orders" color="#2b6fd6" value={number(sales.total_orders)} note={`${number(pendingOrders)} not yet delivered or cancelled`}/>
-          <Metric icon={TrendingUp} label="Average order value" color="#7b4ddb" value={money(sales.average_order_value)} note="Excludes cancelled orders"/>
-          <Metric icon={XCircle} label="Cancelled orders" color="#d91f30" value={number(sales.cancelled_orders)} note="Orders cancelled in selected period"/>
+          <Metric icon={TrendingUp} label="Average order value" color="#7b4ddb" value={money(sales.average_order_value)} note="Excludes cancelled and replacement orders"/>
+          <Metric icon={XCircle} label="Cancelled orders" color="#d91f30" value={number(sales.cancelled_orders)} note="Current cancelled status for orders in period"/>
         </section>
 
         <section className="vdo-main">
@@ -210,11 +223,11 @@ export default function AdminOverview() {
             <div className="vdo-section-title"><h2>Sales trend</h2><span>Order value by day</span></div>
             {daily.length ? <div className="vdo-bars">
               {daily.map((day,i)=><div className="vdo-bar-col" key={`${day.date}-${i}`} title={`${day.date}: ${money(day.order_value)} · ${day.total_orders} orders`}>
-                <div className="vdo-bar-track"><div className="vdo-bar" style={{height:`${Math.max(2, Number(day.order_value || 0) / maxSales * 100)}%`}}/></div>
+                <div className="vdo-bar-track"><div className="vdo-bar" style={{height:`${Number(day.order_value || 0) > 0 ? Math.max(2, Number(day.order_value || 0) / maxSales * 100) : 0}%`}}/></div>
                 <span className="vdo-bar-label">{i % labelStep === 0 ? String(day.date || "").slice(5, 10) : ""}</span>
               </div>)}
             </div> : <div className="vdo-empty">No sales data for this date range.</div>}
-            <div className="vdo-legend"><span><i className="vdo-dot"/>Order value</span><span>Collected revenue: <strong>{money(sales.collected_revenue)}</strong></span></div>
+            <div className="vdo-legend"><span><i className="vdo-dot"/>Order value</span><span>Net recorded receipts: <strong>{money(reconciliation.net_received)}</strong></span></div>
           </article>
 
           <article className="vdo-card">
@@ -241,11 +254,15 @@ export default function AdminOverview() {
 
           <article className="vdo-card">
             <div className="vdo-section-title"><h2>Payments & COD</h2><Banknote size={18}/></div>
-            <div className="vdo-metric"><span>Paid payment value</span><strong>{money(onlinePaid)}</strong></div>
-            <div className="vdo-metric"><span>Orders in period</span><strong>{number(paymentCount)}</strong></div>
+            <div className="vdo-metric"><span>Gross recorded payments</span><strong>{money(reconciliation.gross_received)}</strong></div>
+            <div className="vdo-metric"><span>Razorpay gross receipts</span><strong>{money(reconciliation.online_received)}</strong></div>
+            <div className="vdo-metric"><span>COD gross receipts</span><strong>{money(reconciliation.cod_received)}</strong></div>
+            <div className="vdo-metric"><span>Completed refunds</span><strong>{money(reconciliation.completed_refunds)}</strong></div>
             <div className="vdo-metric"><span>COD verified</span><strong>{money(cod.verified_amount)}</strong></div>
             <div className="vdo-metric"><span>COD pending</span><strong>{money(cod.pending_amount)}</strong></div>
             <div className="vdo-metric"><span>Awaiting verification</span><strong>{number(cod.pending_verifications)}</strong></div>
+            <div className="vdo-metric"><span>Cancelled order refund due</span><strong>{money(reconciliation.cancelled_refund_due)}</strong></div>
+            <div className="vdo-metric"><span>Orders needing reconciliation</span><strong>{number(reconciliation.issue_orders)}</strong></div>
             {can("payments_cod", "view") && <Link className="vdo-link" to="/admin/cod-collections">Review COD collections <Wallet size={15}/></Link>}
           </article>
 
@@ -261,7 +278,7 @@ export default function AdminOverview() {
 
         <section className="vdo-main" style={{marginTop:18}}>
           <article className="vdo-card">
-            <div className="vdo-section-title"><h2>Top-selling products</h2><span>By units sold</span></div>
+            <div className="vdo-section-title"><h2>Top ordered products</h2><span>Non-cancelled commercial orders</span></div>
             {topProducts.length ? topProducts.map((p,i)=><div className="vdo-rank" key={`${p.product_id}-${i}`}>
               <b>{i+1}</b>
               <div>{p.product_name}<div className="vdo-track"><div className="vdo-fill" style={{width:`${Number(p.units_sold || 0)/maxUnits*100}%`}}/></div></div>
@@ -277,10 +294,10 @@ export default function AdminOverview() {
               {can("reports", "view") && <Link className="vdo-link" to="/admin/reports"><TrendingUp size={15}/> Full reports</Link>}
               {can("audit_logs", "view") && <Link className="vdo-link" to="/admin/audit-logs"><CheckCircle2 size={15}/> Audit logs</Link>}
             </div>
-            <p className="vdo-sub" style={{marginTop:15}}>Analytics shown for {from} to {to}. Data refreshes every minute, when you change the range, or when you press Refresh.</p>
+            <p className="vdo-sub" style={{marginTop:15}}>Orders placed {applied?.from} to {applied?.to} (IST). Current ledger data, not bank settlements. Data refreshes every minute.</p>
           </article>
         </section>
-      </>}
+      </> : <div className="vdo-empty">Report data unavailable. Retry after checking the date range.</div>}
     </main>
   </div>;
 }

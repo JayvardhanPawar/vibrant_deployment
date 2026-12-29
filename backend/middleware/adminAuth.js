@@ -1,113 +1,72 @@
-const jwt = require("jsonwebtoken");
 const db = require("../db");
+const security = require("../services/adminSecurity");
 
-function readToken(req) {
-  const bearer = req.headers.authorization?.startsWith("Bearer ")
-    ? req.headers.authorization.slice(7)
-    : null;
-  const cookiePart = (req.headers.cookie || "")
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("admin_session="));
-
-  let cookieToken = null;
-  try {
-    cookieToken = cookiePart
-      ? decodeURIComponent(cookiePart.slice("admin_session=".length))
-      : null;
-  } catch {
-    return null;
-  }
-  return cookieToken || bearer;
-}
-
-async function requireAdmin(req, res, next) {
-  const token = readToken(req);
-  if (!token) return res.status(401).json({ message: "Admin authentication required" });
-
-  try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    if (!decoded.id || !decoded.username) {
-      return res.status(401).json({ message: "Invalid admin session" });
-    }
-
-    // Always read current account status and permissions from the database.
-    // This makes deactivation and permission changes effective immediately,
-    // without waiting for an old JWT to expire.
-    const [admins] = await db.query(
-      "SELECT id, username, role, is_active FROM admins WHERE id = ? LIMIT 1",
-      [decoded.id]
-    );
-    if (!admins.length || Number(admins[0].is_active) !== 1) {
-      return res.status(401).json({ message: "Admin account is inactive or no longer exists" });
-    }
-
-    const admin = admins[0];
+async function currentAdmin(decoded) {
+  const [rows] = await db.query(
+    `SELECT id, username, role, is_active, password_hash, CAST(updated_at AS CHAR) AS session_updated_at
+     FROM admins WHERE id = ? LIMIT 1`, [decoded.sub]
+  );
+  const admin = rows[0];
+  if (!security.sessionMatches(decoded, admin)) return null;
+  let permissions = {};
+  if (admin.role !== "master") {
     const [rows] = await db.query(
       `SELECT m.module_key, p.can_view, p.can_create, p.can_edit, p.can_delete
-       FROM admin_permissions p
-       INNER JOIN admin_modules m ON m.id = p.module_id
-       WHERE p.admin_id = ? AND m.is_active = 1`,
-      [admin.id]
+       FROM admin_permissions p INNER JOIN admin_modules m ON m.id = p.module_id
+       WHERE p.admin_id = ? AND m.is_active = 1`, [admin.id]
     );
-    const permissions = {};
-    for (const row of rows) {
-      permissions[row.module_key] = {
-        view: Number(row.can_view) === 1,
-        create: Number(row.can_create) === 1,
-        edit: Number(row.can_edit) === 1,
-        delete: Number(row.can_delete) === 1
-      };
+    permissions = security.permissionMap(rows);
+  }
+  return { id: String(admin.id), username: admin.username, role: admin.role, permissions };
+}
+async function requireAdmin(req, res, next) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const decoded = security.verifySession(security.readCookie(req));
+    if (!decoded) {
+      req.auditReason = "invalid_session";
+      return res.status(401).json({ message: "Admin session expired or invalid. Please log in again.", code: "ADMIN_SESSION_INVALID" });
     }
-
-    req.admin = {
-      id: admin.id,
-      username: admin.username,
-      role: admin.role,
-      permissions
-    };
-    return next();
+    const admin = await currentAdmin(decoded);
+    if (!admin) {
+      req.auditReason = "session_revoked";
+      return res.status(401).json({ message: "Admin session is no longer active. Please log in again.", code: "ADMIN_SESSION_INVALID" });
+    }
+    req.admin = admin;
+    req.adminSession = decoded;
+    // Only cookie-based admin sessions from configured website origins may mutate.
+    return security.requireTrustedOrigin(req, res, next);
   } catch (error) {
-    if (error?.name === "JsonWebTokenError" || error?.name === "TokenExpiredError") {
-      return res.status(401).json({ message: "Invalid or expired admin session" });
-    }
-    console.error("Admin authentication failed:", error.message);
-    return res.status(500).json({ message: "Unable to verify admin access" });
+    req.auditReason = "auth_unavailable";
+    console.error("Admin authentication failed:", error.code || error.name);
+    return res.status(503).json({ message: "Unable to verify admin access. Check server configuration or try again." });
   }
 }
-
+async function allow(req, res, next) {
+  req.adminAuthorized = true;
+  // The audit middleware may take a narrow before-snapshot only after the
+  // route's authentication AND permission checks succeeded.
+  try { if (typeof req.captureAuthorizedAudit === "function") await req.captureAuthorizedAudit(); }
+  catch { /* audit snapshot failure must not change route authorization */ }
+  return next();
+}
+function deny(req, res, module, action) {
+  req.auditReason = "permission_denied";
+  req.auditPermission = { module, action };
+  return res.status(403).json({ message: "You do not have permission for this action.", code: "ADMIN_PERMISSION_DENIED", module, action });
+}
 function requirePermission(moduleKey, action = "view") {
-  const allowedActions = new Set(["view", "create", "edit", "delete"]);
-  if (!moduleKey || !allowedActions.has(action)) {
-    throw new Error(`Invalid permission rule: ${moduleKey}.${action}`);
-  }
-
-  return (req, res, next) => {
-    if (req.admin?.role === "master") return next();
-    if (req.admin?.permissions?.[moduleKey]?.[action] === true) return next();
-    return res.status(403).json({
-      message: `You do not have ${action} permission for ${moduleKey.replace(/_/g, " ")}.`,
-      code: "ADMIN_PERMISSION_DENIED",
-      module: moduleKey,
-      action
-    });
-  };
+  if (typeof moduleKey !== "string" || !moduleKey || !security.ACTIONS.includes(action)) throw new Error("Invalid admin permission rule");
+  return (req,res,next) => security.can(req.admin, moduleKey, action)
+    ? allow(req,res,next) : deny(req,res,moduleKey,action);
 }
-
-
 function requireAnyPermission(rules) {
-  if (!Array.isArray(rules) || !rules.length) throw new Error("requireAnyPermission needs at least one permission rule");
-  return (req, res, next) => {
-    if (req.admin?.role === "master") return next();
-    const allowed = rules.some(([moduleKey, action = "view"]) => req.admin?.permissions?.[moduleKey]?.[action] === true);
-    if (allowed) return next();
-    return res.status(403).json({ message: "You do not have permission to access this report.", code: "ADMIN_PERMISSION_DENIED" });
-  };
+  if (!Array.isArray(rules) || !rules.length || rules.some(rule => !Array.isArray(rule) || typeof rule[0] !== "string" ||
+      !security.ACTIONS.includes(rule[1] ?? "view"))) throw new Error("Invalid admin permission rules");
+  return (req,res,next) => rules.some(([module,action="view"]) => security.can(req.admin,module,action))
+    ? allow(req,res,next) : deny(req,res,"one_of","view");
 }
-
-function requireMasterAdmin(req, res, next) {
-  if (req.admin?.role === "master") return next();
-  return res.status(403).json({ message: "Only a Master Admin can manage administrator accounts." });
+function requireMasterAdmin(req,res,next) {
+  return req.admin?.role === "master" ? allow(req,res,next) : deny(req,res,"admin_management","master");
 }
-
-module.exports = { requireAdmin, requirePermission, requireAnyPermission, requireMasterAdmin };
+module.exports = { requireAdmin, requirePermission, requireAnyPermission, requireMasterAdmin, currentAdmin };

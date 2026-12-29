@@ -11,310 +11,276 @@ const express = require("express");
 const cors = require("cors");
 const multer = require("multer");
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
+const adminSecurity = require("./services/adminSecurity");
+const { sanitizeAuditLog } = require("./services/auditSafety");
 const db = require("./db");
-const { requireAdmin, requirePermission, requireMasterAdmin } = require("./middleware/adminAuth");
+const { requireAdmin, requirePermission, requireMasterAdmin, currentAdmin } = require("./middleware/adminAuth");
 
 const app = express();
 
-// Allow credentialed requests only from configured frontend origins.
-const allowedOrigins = [
-  ...(process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173").split(","),
-  process.env.APP_URL || ""
-]
-  .map((origin) => origin.trim().replace(/\/$/, ""))
-  .filter(Boolean);
+app.disable("x-powered-by");
+// Trust proxy hops only when the deployment topology has been verified.
+const proxyHops = process.env.TRUST_PROXY_HOPS;
+if (proxyHops && /^[1-5]$/.test(proxyHops)) app.set("trust proxy", Number(proxyHops));
+app.use((req,res,next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("X-Frame-Options", "DENY");
+  res.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (process.env.NODE_ENV === "production" && req.secure) res.set("Strict-Transport-Security", "max-age=31536000");
+  next();
+});
+// Audit must see authorization failures; it never reads raw request bodies.
+app.use(require("./middleware/auditLogger"));
+const allowedOrigins = adminSecurity.allowedOrigins();
 
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ""))) {
+    if (!origin || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
-    return callback(new Error(`CORS origin not allowed: ${origin}`));
+    return callback(Object.assign(new Error("Request origin is not allowed"), { status: 403 }));
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
+  exposedHeaders: ["Retry-After", "X-Request-ID"],
   optionsSuccessStatus: 204
 }));
+// Razorpay signs the RAW webhook body, before JSON parsing.
+const razorpay = require("./routes/razorpay");
+app.post("/api/payments/razorpay/webhook", express.raw({ type: "application/json", limit: "256kb" }), razorpay.webhook);
 app.use(express.json({ limit: "2mb" }));
-// Central audit logging for successful business mutations. Customer auth routes
-// are excluded inside the middleware because they already write explicit audit events.
-app.use(require("./middleware/auditLogger"));
 app.use("/api/customer", require("./routes/customerAuth"));
 app.use("/api/orders", require("./routes/orders"));
+app.use("/api/payments/razorpay", razorpay.router);
 app.use("/api/delivery", require("./routes/delivery"));
 app.use("/api/reports", require("./routes/reports"));
 
 
 // ================= ADMIN LOGIN =================
 
-app.post("/api/admin/login", async (req, res) => {
+let dummyPasswordHash;
+async function compareAdminPassword(admin, password) {
+  if (admin?.password_hash) return bcrypt.compare(password, admin.password_hash);
+  dummyPasswordHash ||= bcrypt.hash(require("node:crypto").randomBytes(32).toString("hex"), 12);
+  return bcrypt.compare(password, await dummyPasswordHash);
+}
+
+app.post("/api/admin/login", adminSecurity.requireTrustedOrigin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const { username, password } = req.body || {};
+  const attempt = adminSecurity.loginAttempt(req, username);
+  if (!attempt.allowed) {
+    req.auditReason = "rate_limited";
+    res.set("Retry-After", String(attempt.retryAfter));
+    return res.status(429).json({ code: "ADMIN_LOGIN_RATE_LIMITED", message: "Too many login attempts. Try again later.", retry_after: attempt.retryAfter });
+  }
+  if (!adminSecurity.validUsername(username) || !adminSecurity.validPassword(password)) {
+    req.auditReason = "invalid_credentials";
+    return res.status(401).json({ message: "Invalid username or password" });
+  }
   try {
-    const { username, password } = req.body;
-
-    if (!username || !password) {
-      return res.status(400).json({
-        message: "Username and password required"
-      });
-    }
-
     const [admins] = await db.query(
-      "SELECT id, username, password_hash, role, is_active FROM admins WHERE username = ? LIMIT 1",
-      [String(username).trim()]
+      `SELECT id, username, password_hash, role, is_active, CAST(updated_at AS CHAR) AS session_updated_at
+       FROM admins WHERE username = ? LIMIT 1`,
+      [username.trim()]
     );
-
-    if (!admins.length) {
-      return res.status(401).json({
-        message: "Invalid username or password"
-      });
+    const admin = admins[0];
+    const valid = await compareAdminPassword(admin, password);
+    if (!adminSecurity.activeAdmin(admin) || !valid) {
+      req.auditReason = "invalid_credentials";
+      return res.status(401).json({ message: "Invalid username or password" });
     }
-
-    if (Number(admins[0].is_active) !== 1) {
-      return res.status(403).json({ message: "This admin account is inactive. Contact a Master Admin." });
-    }
-
-    const valid = await bcrypt.compare(password, admins[0].password_hash);
-
-    if (!valid) {
-      return res.status(401).json({
-        message: "Invalid username or password"
-      });
-    }
-
-    const token = jwt.sign(
-      { id: admins[0].id, username: admins[0].username },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
-    res.cookie("admin_session", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.COOKIE_SAME_SITE || "lax",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: "/"
-    });
-
-    res.json({
-      success: true,
-      admin: { id: admins[0].id, username: admins[0].username, role: admins[0].role }
-    });
+    const token = adminSecurity.issueSession(admin);
+    const options = adminSecurity.cookieOptions();
+    res.cookie(adminSecurity.COOKIE_NAME, token, { ...options, maxAge: adminSecurity.SESSION_SECONDS * 1000 });
+    req.admin = { id: String(admin.id), username: admin.username, role: admin.role };
+    return res.json({ success: true, admin: req.admin });
   } catch (error) {
-    console.error("Login error:", error);
-    res.status(500).json({ message: "Login failed" });
+    req.auditReason = "login_unavailable";
+    console.error("Admin login error:", error.code || error.name);
+    return res.status(503).json({ message: "Admin login unavailable. Check server authentication configuration or try again." });
   }
 });
-
-// Admin session status and logout
 app.get("/api/admin/me", requireAdmin, (req, res) => {
   res.json({ success: true, admin: req.admin });
 });
-
-app.post("/api/admin/logout", (req, res) => {
-  res.clearCookie("admin_session", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.COOKIE_SAME_SITE || "lax",
-    path: "/"
-  });
-  res.json({ success: true, message: "Admin logged out" });
+app.post("/api/admin/logout", adminSecurity.requireTrustedOrigin, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const decoded = adminSecurity.verifySession(adminSecurity.readCookie(req));
+    if (decoded) {
+      if (!adminSecurity.revokeSession(decoded)) {
+        req.auditReason = "revocation_unavailable";
+        return res.status(503).json({ message: "Unable to revoke the session. Please retry." });
+      }
+      try { req.admin = await currentAdmin(decoded); } catch { /* cookie and replay revocation still apply */ }
+    }
+    res.clearCookie(adminSecurity.COOKIE_NAME, adminSecurity.cookieOptions());
+    return res.json({ success: true, message: "Admin logged out" });
+  } catch (error) {
+    console.error("Admin logout error:", error.code || error.name);
+    return res.status(503).json({ message: "Unable to log out. Check server configuration and retry." });
+  }
 });
 
 // ================= MASTER ADMIN: ADMINISTRATOR MANAGEMENT =================
+const ADMIN_PERMISSION_ACTIONS = adminSecurity.ACTIONS.map(action => "can_" + action);
+const normalizePermissionRows = adminSecurity.normalizePermissionRows;
+const expectedObject = value => !!value && typeof value === "object" && !Array.isArray(value);
+const knownFields = (value, fields) => expectedObject(value) && Object.keys(value).every(key => fields.includes(key));
 
-const ADMIN_PERMISSION_ACTIONS = ["can_view", "can_create", "can_edit", "can_delete"];
-
-function normalizePermissionRows(input) {
-  if (!Array.isArray(input)) return null;
-  const seen = new Set();
-  const rows = [];
-  for (const item of input) {
-    const moduleKey = String(item?.module_key || "").trim();
-    if (!moduleKey || seen.has(moduleKey)) return null;
-    seen.add(moduleKey);
-    const row = { module_key: moduleKey };
-    for (const action of ADMIN_PERMISSION_ACTIONS) row[action] = item[action] === true || item[action] === 1 || item[action] === "1";
-    // A user who can mutate a module must also be able to open it.
-    if (row.can_create || row.can_edit || row.can_delete) row.can_view = true;
-    rows.push(row);
-  }
-  return rows;
+async function currentPermissionRows(connection, adminId) {
+  const [rows] = await connection.query(
+    `SELECT m.module_key, p.can_view, p.can_create, p.can_edit, p.can_delete
+     FROM admin_permissions p INNER JOIN admin_modules m ON m.id = p.module_id WHERE p.admin_id = ? AND m.is_active = 1 ORDER BY m.id`, [adminId]
+  );
+  return Object.entries(adminSecurity.permissionMap(rows)).map(([key, actions]) => ({
+    module_key: key, ...Object.fromEntries(adminSecurity.ACTIONS.map(action => ["can_" + action, actions[action]]))
+  }));
 }
-
 async function saveAdminPermissions(connection, adminId, input) {
   const rows = normalizePermissionRows(input);
-  if (!rows) throw Object.assign(new Error("Invalid or duplicate module permissions"), { status: 400 });
-  const [modules] = await connection.query("SELECT id, module_key FROM admin_modules WHERE is_active = 1");
-  const moduleIds = new Map(modules.map((module) => [module.module_key, module.id]));
+  if (!rows) throw Object.assign(new Error("Invalid, duplicate or master-only module permissions."), { status: 400 });
+  const [modules] = await connection.query("SELECT id, module_key FROM admin_modules WHERE is_active = 1 AND module_key <> 'admin_management'");
+  const moduleIds = new Map(modules.map(module => [module.module_key, module.id]));
   for (const row of rows) {
-    if (!moduleIds.has(row.module_key)) throw Object.assign(new Error(`Unknown module: ${row.module_key}`), { status: 400 });
+    if (!moduleIds.has(row.module_key)) throw Object.assign(new Error("Unknown or inactive module permission."), { status: 400 });
   }
   await connection.query("DELETE FROM admin_permissions WHERE admin_id = ?", [adminId]);
   for (const row of rows) {
-    const hasAccess = ADMIN_PERMISSION_ACTIONS.some((action) => row[action]);
-    if (!hasAccess) continue;
+    if (!ADMIN_PERMISSION_ACTIONS.some(action => row[action])) continue;
     await connection.query(
       `INSERT INTO admin_permissions (admin_id, module_id, can_view, can_create, can_edit, can_delete)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [adminId, moduleIds.get(row.module_key), ...ADMIN_PERMISSION_ACTIONS.map((action) => row[action] ? 1 : 0)]
+       VALUES (?, ?, ?, ?, ?, ?)`, [adminId, moduleIds.get(row.module_key), ...ADMIN_PERMISSION_ACTIONS.map(action => row[action] ? 1 : 0)]
     );
   }
+  return rows.filter(row => ADMIN_PERMISSION_ACTIONS.some(action => row[action]));
 }
-
-async function writeAdminManagementAudit(req, action, target, description, details = null) {
-  try {
-    await db.query(
-      `INSERT INTO audit_logs
-       (module, entity_type, entity_id, entity_label, action, actor_type, actor_id, actor_name, description, new_values, metadata, ip_address, user_agent)
-       VALUES ('admin_management', 'admin', ?, ?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?)`,
-      [String(target.id), target.username || null, action, String(req.admin.id), req.admin.username,
-       description, details ? JSON.stringify(details) : null, JSON.stringify({ role: target.role || "admin" }),
-       String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].slice(0, 45) || null,
-       String(req.headers["user-agent"] || "").slice(0, 500) || null]
-    );
-  } catch (error) {
-    console.error("Admin management audit failed:", error.message);
-  }
+function accountSnapshot(account, permissions) {
+  return { id: String(account.id), username: account.username, role: account.role,
+    is_active: Number(account.is_active) === 1, permissions };
 }
-
+async function writeAdminManagementAudit(connection, req, action, target, oldValues, newValues) {
+  // Critical privilege changes are atomic with their audit event. If the log
+  // cannot be written, the account/permission change is rolled back.
+  await connection.query(
+    `INSERT INTO audit_logs
+     (module, entity_type, entity_id, entity_label, action, actor_type, actor_id, actor_name,
+      description, old_values, new_values, metadata, ip_address, request_id)
+     VALUES ('admin_management','admin',?,?,?,'admin',?,?,?,?,?,?,?,?)`,
+    [String(target.id), target.username, action, String(req.admin.id), req.admin.username,
+      `Admin ${action} account #${target.id}`, oldValues == null ? null : JSON.stringify(oldValues),
+      newValues == null ? null : JSON.stringify(newValues),
+      JSON.stringify({ method: req.method, outcome: "success", source: "admin_management" }),
+      adminSecurity.clientIp(req), req.auditRequestId || null]
+  );
+}
 app.get("/api/admin/modules", requireAdmin, requireMasterAdmin, async (req, res) => {
   try {
-    const [modules] = await db.query(
-      "SELECT module_key, module_name FROM admin_modules WHERE is_active = 1 ORDER BY id ASC"
-    );
+    const [modules] = await db.query("SELECT module_key, module_name FROM admin_modules WHERE is_active = 1 AND module_key <> 'admin_management' ORDER BY id");
     return res.json({ success: true, modules });
   } catch (error) {
-    console.error("Load admin modules error:", error);
+    console.error("Load admin modules error:", error.code || error.name);
     return res.status(500).json({ message: "Unable to load admin modules" });
   }
 });
-
 app.get("/api/admin/admins", requireAdmin, requireMasterAdmin, async (req, res) => {
   try {
-    const [admins] = await db.query(
-      "SELECT id, username, role, is_active, created_by, created_at, updated_at FROM admins ORDER BY id ASC"
-    );
-    const [permissionRows] = await db.query(
+    const [admins] = await db.query("SELECT id, username, role, is_active, created_by, created_at, updated_at FROM admins ORDER BY id");
+    const [permissions] = await db.query(
       `SELECT p.admin_id, m.module_key, p.can_view, p.can_create, p.can_edit, p.can_delete
-       FROM admin_permissions p INNER JOIN admin_modules m ON m.id = p.module_id
-       ORDER BY m.id ASC`
-    );
-    const grouped = {};
-    for (const row of permissionRows) {
-      grouped[row.admin_id] ||= [];
-      grouped[row.admin_id].push({
-        module_key: row.module_key,
-        can_view: Number(row.can_view) === 1,
-        can_create: Number(row.can_create) === 1,
-        can_edit: Number(row.can_edit) === 1,
-        can_delete: Number(row.can_delete) === 1
-      });
+       FROM admin_permissions p INNER JOIN admin_modules m ON m.id=p.module_id
+       WHERE m.is_active = 1 AND m.module_key <> 'admin_management' ORDER BY m.id`);
+    const groups = new Map();
+    for (const row of permissions) {
+      const key = String(row.admin_id);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
     }
-    return res.json({ success: true, admins: admins.map((admin) => ({ ...admin, is_active: Number(admin.is_active) === 1, permissions: grouped[admin.id] || [] })) });
+    return res.json({ success: true, admins: admins.map(admin => ({
+      ...admin, id: String(admin.id), is_active: Number(admin.is_active) === 1,
+      permissions: Object.entries(adminSecurity.permissionMap(groups.get(String(admin.id)) || [])).map(([key, actions]) => ({
+        module_key: key, ...Object.fromEntries(adminSecurity.ACTIONS.map(action => ["can_" + action, actions[action]]))
+      }))
+    })) });
   } catch (error) {
-    console.error("Load administrators error:", error);
+    console.error("Load administrators error:", error.code || error.name);
     return res.status(500).json({ message: "Unable to load administrators" });
   }
 });
-
 app.post("/api/admin/admins", requireAdmin, requireMasterAdmin, async (req, res) => {
-  const username = String(req.body.username || "").trim();
-  const password = String(req.body.password || "");
-  if (!/^[a-zA-Z0-9._@-]{3,80}$/.test(username)) return res.status(400).json({ message: "Username must be 3–80 characters and may contain letters, numbers, dot, underscore, @ or hyphen." });
-  if (password.length < 12) return res.status(400).json({ message: "Password must contain at least 12 characters." });
-  if (!Array.isArray(req.body.permissions)) return res.status(400).json({ message: "Select module permissions for this admin." });
-
-  const connection = await db.getConnection();
+  const body = req.body || {};
+  if (!knownFields(body, ["username","password","permissions"]) || !adminSecurity.validUsername(body.username) ||
+      !adminSecurity.validPassword(body.password,true) || !normalizePermissionRows(body.permissions)) {
+    return res.status(400).json({ message: "Use a valid username, a password of at least 12 characters and at most 72 UTF-8 bytes, and valid normal-admin permissions." });
+  }
+  let connection;
   try {
+    const username = body.username.trim(), passwordHash = await bcrypt.hash(body.password,12);
+    connection = await db.getConnection();
     await connection.beginTransaction();
-    const passwordHash = await bcrypt.hash(password, 12);
     const [result] = await connection.query(
-      "INSERT INTO admins (username, password_hash, role, created_by, is_active) VALUES (?, ?, 'admin', ?, 1)",
-      [username, passwordHash, req.admin.id]
-    );
-    await saveAdminPermissions(connection, result.insertId, req.body.permissions);
+      "INSERT INTO admins (username,password_hash,role,created_by,is_active) VALUES (?,?,'admin',?,1)",
+      [username,passwordHash,req.admin.id]);
+    const target = { id: String(result.insertId), username, role: "admin", is_active: 1 };
+    const permissions = await saveAdminPermissions(connection,target.id,body.permissions);
+    await writeAdminManagementAudit(connection,req,"created",target,null,{ ...accountSnapshot(target,permissions),password_changed:true });
     await connection.commit();
-    await writeAdminManagementAudit(req, "created", { id: result.insertId, username, role: "admin" }, `Created Normal Admin ${username}`, { permissions: normalizePermissionRows(req.body.permissions) });
-    return res.status(201).json({ success: true, admin: { id: result.insertId, username, role: "admin", is_active: true }, message: "Normal Admin created successfully." });
+    req.auditExplicit = true;
+    return res.status(201).json({ success:true, admin:{id:target.id,username,role:"admin",is_active:true},message:"Normal Admin created successfully." });
   } catch (error) {
-    await connection.rollback();
-    if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "This username already exists." });
-    console.error("Create administrator error:", error);
-    return res.status(error.status || 500).json({ message: error.message || "Unable to create administrator" });
-  } finally {
-    connection.release();
-  }
+    if (connection) await connection.rollback().catch(()=>{});
+    if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message:"This username already exists." });
+    console.error("Create administrator error:",error.code || error.name);
+    return res.status(error.status === 400 ? 400 : 500).json({ message:error.status === 400 ? error.message : "Unable to create administrator. No unlogged changes were committed." });
+  } finally { if (connection) connection.release(); }
 });
-
-app.patch("/api/admin/admins/:id", requireAdmin, requireMasterAdmin, async (req, res) => {
-  const targetId = Number(req.params.id);
-  if (!Number.isSafeInteger(targetId) || targetId <= 0) return res.status(400).json({ message: "Invalid admin ID" });
-  if (targetId === Number(req.admin.id)) return res.status(400).json({ message: "You cannot change your own administrator account here." });
-  const connection = await db.getConnection();
+async function updateAdministrator(req,res,deactivate = false) {
+  const targetId = req.params.id, body = deactivate ? {is_active:false} : req.body || {};
+  if (!adminSecurity.validId(targetId)) return res.status(400).json({ message:"Invalid admin ID" });
+  if (String(targetId) === String(req.admin.id)) return res.status(400).json({ message:"You cannot modify your own administrator account here." });
+  if (!knownFields(body,["username","password","permissions","is_active"]) || !Object.keys(body).length ||
+    (body.username !== undefined && !adminSecurity.validUsername(body.username)) ||
+    (body.password !== undefined && !adminSecurity.validPassword(body.password,true)) ||
+    (body.permissions !== undefined && !normalizePermissionRows(body.permissions)) ||
+    (body.is_active !== undefined && ![true,false,0,1].includes(body.is_active))) {
+    return res.status(400).json({message:"Invalid admin update. Use a password of 12 characters or more (maximum 72 UTF-8 bytes) and valid permissions."});
+  }
+  let connection;
   try {
-    await connection.beginTransaction();
-    const [rows] = await connection.query("SELECT id, username, role, is_active FROM admins WHERE id = ? FOR UPDATE", [targetId]);
-    if (!rows.length) { await connection.rollback(); return res.status(404).json({ message: "Admin not found" }); }
+    const passwordHash = body.password !== undefined ? await bcrypt.hash(body.password,12) : null;
+    connection = await db.getConnection(); await connection.beginTransaction();
+    const [rows] = await connection.query("SELECT id,username,role,is_active FROM admins WHERE id=? FOR UPDATE",[targetId]);
     const target = rows[0];
-    if (target.role === "master") { await connection.rollback(); return res.status(403).json({ message: "Master Admin accounts cannot be changed through this screen." }); }
-
-    const updates = [];
-    const values = [];
-    if (req.body.username !== undefined) {
-      const username = String(req.body.username || "").trim();
-      if (!/^[a-zA-Z0-9._@-]{3,80}$/.test(username)) { await connection.rollback(); return res.status(400).json({ message: "Invalid username." }); }
-      updates.push("username = ?"); values.push(username); target.username = username;
+    if (!target) { await connection.rollback(); return res.status(404).json({message:"Admin not found"}); }
+    if (target.role !== "admin") { await connection.rollback(); return res.status(403).json({message:"Master Admin accounts cannot be changed through this screen."}); }
+    const oldPermissions = await currentPermissionRows(connection,targetId);
+    const previous = accountSnapshot(target,oldPermissions);
+    const updates = [], values = [];
+    if (body.username !== undefined && body.username.trim() !== target.username) {
+      target.username = body.username.trim(); updates.push("username=?"); values.push(target.username);
     }
-    if (req.body.password !== undefined && String(req.body.password)) {
-      const password = String(req.body.password);
-      if (password.length < 12) { await connection.rollback(); return res.status(400).json({ message: "Password must contain at least 12 characters." }); }
-      updates.push("password_hash = ?"); values.push(await bcrypt.hash(password, 12));
+    if (passwordHash) { updates.push("password_hash=?"); values.push(passwordHash); }
+    if (body.is_active !== undefined && Number(target.is_active) !== Number(Boolean(body.is_active))) {
+      target.is_active = body.is_active ? 1 : 0; updates.push("is_active=?"); values.push(target.is_active);
     }
-    if (req.body.is_active !== undefined) {
-      if (![true, false, 0, 1].includes(req.body.is_active)) {
-        await connection.rollback();
-        return res.status(400).json({ message: "Invalid active status." });
-      }
-      updates.push("is_active = ?"); values.push(req.body.is_active ? 1 : 0);
-      target.is_active = req.body.is_active ? 1 : 0;
-    }
-    if (updates.length) await connection.query(`UPDATE admins SET ${updates.join(", ")} WHERE id = ?`, [...values, targetId]);
-    if (req.body.permissions !== undefined) await saveAdminPermissions(connection, targetId, req.body.permissions);
-    await connection.commit();
-    await writeAdminManagementAudit(req, "updated", target, `Updated Normal Admin ${target.username}`, {
-      is_active: target.is_active === undefined ? undefined : Number(target.is_active) === 1,
-      permissions: req.body.permissions === undefined ? undefined : normalizePermissionRows(req.body.permissions),
-      username_changed: req.body.username !== undefined,
-      password_changed: Boolean(req.body.password)
-    });
-    return res.json({ success: true, message: "Admin updated successfully." });
+    if (updates.length) await connection.query(`UPDATE admins SET ${updates.join(",")}, updated_at=NOW() WHERE id=?`,[...values,targetId]);
+    const nextPermissions = body.permissions !== undefined ? await saveAdminPermissions(connection,targetId,body.permissions) : oldPermissions;
+    const action = Number(target.is_active) !== Number(previous.is_active) ? (target.is_active ? "activated" : "deactivated") : "updated";
+    await writeAdminManagementAudit(connection,req,action,target,previous,{...accountSnapshot(target,nextPermissions),password_changed:!!passwordHash});
+    await connection.commit(); req.auditExplicit = true;
+    if (updates.length) adminSecurity.invalidateAdminSessions(targetId);
+    return res.json({success:true,message:deactivate ? "Admin deactivated. Access is blocked immediately." : "Admin and permissions updated successfully."});
   } catch (error) {
-    await connection.rollback();
-    if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "This username already exists." });
-    console.error("Update administrator error:", error);
-    return res.status(error.status || 500).json({ message: error.message || "Unable to update administrator" });
-  } finally {
-    connection.release();
-  }
-});
-
-app.delete("/api/admin/admins/:id", requireAdmin, requireMasterAdmin, async (req, res) => {
-  const targetId = Number(req.params.id);
-  if (!Number.isSafeInteger(targetId) || targetId <= 0) return res.status(400).json({ message: "Invalid admin ID" });
-  if (targetId === Number(req.admin.id)) return res.status(400).json({ message: "You cannot deactivate your own account." });
-  try {
-    const [rows] = await db.query("SELECT id, username, role FROM admins WHERE id = ? LIMIT 1", [targetId]);
-    if (!rows.length) return res.status(404).json({ message: "Admin not found" });
-    if (rows[0].role === "master") return res.status(403).json({ message: "Master Admin accounts cannot be deactivated." });
-    await db.query("UPDATE admins SET is_active = 0 WHERE id = ?", [targetId]);
-    await writeAdminManagementAudit(req, "deactivated", rows[0], `Deactivated Normal Admin ${rows[0].username}`, { is_active: false });
-    return res.json({ success: true, message: "Admin deactivated. Their active sessions will stop working immediately." });
-  } catch (error) {
-    console.error("Deactivate administrator error:", error);
-    return res.status(500).json({ message: "Unable to deactivate administrator" });
-  }
-});
+    if (connection) await connection.rollback().catch(()=>{});
+    if (error.code === "ER_DUP_ENTRY") return res.status(409).json({message:"This username already exists."});
+    console.error("Update administrator error:",error.code || error.name);
+    return res.status(error.status === 400 ? 400 : 500).json({message:error.status === 400 ? error.message : "Unable to update administrator. No unlogged changes were committed."});
+  } finally { if(connection) connection.release(); }
+}
+app.patch("/api/admin/admins/:id",requireAdmin,requireMasterAdmin,(req,res)=>updateAdministrator(req,res));
+app.delete("/api/admin/admins/:id",requireAdmin,requireMasterAdmin,(req,res)=>updateAdministrator(req,res,true));
 
 // ================= IMAGE UPLOAD =================
 
@@ -334,102 +300,71 @@ const upload = multer({
 
 // ================= CENTRAL AUDIT LOGS =================
 // Supports module, action, actor/actor_type, date range and free-text filters.
-app.get("/api/admin/audit-logs", requireAdmin, requirePermission("audit_logs", "view"), async (req, res) => {
+app.get("/api/admin/audit-logs", requireAdmin, requirePermission("audit_logs", "view"), async (req,res) => {
+  const q=req.query || {};
+  const numberParam=(name,fallback,max)=>{
+    const value=q[name] ?? String(fallback);
+    return typeof value==="string"&&/^\d{1,7}$/.test(value)&&Number(value)>=1&&Number(value)<=max?Number(value):null;
+  };
+  const page=numberParam("page",1,100000),limit=numberParam("limit",25,100);
+  if(!page||!limit||(page-1)*limit>1000000)return res.status(400).json({message:"Invalid audit page or limit. Narrow the date range."});
+  const filter=(name,max)=>{
+    const value=q[name]??"";
+    if(typeof value!=="string"||value.length>max)throw Object.assign(new Error("Invalid audit filter."),{status:400});
+    return value.trim();
+  };
   try {
-    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 25));
-    const offset = (page - 1) * limit;
-
-    const moduleFilter = String(req.query.module || "").trim();
-    const actionFilter = String(req.query.action || "").trim();
-    const actorFilter = String(req.query.actor_type || req.query.actor || "").trim().toLowerCase();
-    const from = String(req.query.from || "").trim();
-    const to = String(req.query.to || "").trim();
-    const search = String(req.query.search || "").trim().slice(0, 150);
-    const entityTypeFilter = String(req.query.entity_type || "").trim().slice(0, 80);
-    const entityIdFilter = String(req.query.entity_id || "").trim().slice(0, 100);
-
-    const validDate = (value) => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-      const date = new Date(`${value}T00:00:00Z`);
-      return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    const module=filter("module",60),action=filter("action",80),actor=filter("actor_type",20).toLowerCase(),
+      from=filter("from",10),to=filter("to",10),search=filter("search",150),
+      entity=filter("entity_type",80),entityId=filter("entity_id",100),requestId=filter("request_id",100),
+      event=filter("event_type",20)||"all",outcome=filter("outcome",20)||"all";
+    const validDate=value=>{
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value<"1000-01-01")return false;
+      const date=new Date(value+"T00:00:00Z");
+      return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===value;
     };
-    if (from && !validDate(from)) return res.status(400).json({ message: "Invalid start date" });
-    if (to && !validDate(to)) return res.status(400).json({ message: "Invalid end date" });
-    if (from && to && from > to) return res.status(400).json({ message: "Start date must be before or equal to end date" });
-
-    const where = [];
-    const values = [];
-    if (moduleFilter && moduleFilter.toLowerCase() !== "all") {
-      where.push("module = ?"); values.push(moduleFilter);
+    if((from&&!validDate(from))||(to&&!validDate(to))||(from&&to&&from>to))
+      return res.status(400).json({message:"Invalid IST date range."});
+    if(!["","all","admin","customer","delivery","system"].includes(actor)||
+       !["all","activity","access","security"].includes(event)||!["all","success","failed"].includes(outcome))
+      return res.status(400).json({message:"Invalid audit event filter."});
+    const where=[],values=[];
+    for(const [column,value] of [["module",module],["action",action],["actor_type",actor],["entity_type",entity],["entity_id",entityId],["request_id",requestId]]) {
+      if(value&&value!=="all"){where.push(column+" = ?");values.push(value);}
     }
-    if (actionFilter && actionFilter.toLowerCase() !== "all") {
-      where.push("action = ?"); values.push(actionFilter);
+    const getClause="(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.method')),'') IN ('GET','HEAD') OR action REGEXP 'view|read|access|download')";
+    const failedClause="(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.outcome')),'') = 'failed' OR action REGEXP '^failed_|permission_denied|origin_denied')";
+    if(event==="access")where.push(getClause);
+    if(event==="activity")where.push("NOT "+getClause);
+    if(event==="security")where.push("(module IN ('authentication','admin_management') OR "+failedClause+")");
+    if(outcome==="failed")where.push(failedClause);
+    if(outcome==="success")where.push("NOT "+failedClause);
+    if(from){where.push("created_at >= ?");values.push(from+" 00:00:00");}
+    if(to){where.push("created_at < DATE_ADD(?, INTERVAL 1 DAY)");values.push(to+" 00:00:00");}
+    if(search){
+      // Search only identifiers and event codes. Never probe historic free text,
+      // raw snapshots or customer contact data through the search endpoint.
+      const term="%"+search.replace(/[!%_]/g,ch=>"!"+ch)+"%";
+      where.push("(entity_id LIKE ? ESCAPE '!' OR actor_id LIKE ? ESCAPE '!' OR (actor_type='admin' AND actor_name LIKE ? ESCAPE '!') OR module LIKE ? ESCAPE '!' OR action LIKE ? ESCAPE '!' OR request_id LIKE ? ESCAPE '!')");
+      values.push(term,term,term,term,term,term);
     }
-    if (actorFilter && !["all", "everyone"].includes(actorFilter)) {
-      where.push("actor_type = ?"); values.push(actorFilter);
-    }
-    if (entityTypeFilter) { where.push("entity_type = ?"); values.push(entityTypeFilter); }
-    if (entityIdFilter) { where.push("entity_id = ?"); values.push(entityIdFilter); }
-    if (from) { where.push("created_at >= ?"); values.push(`${from} 00:00:00`); }
-    if (to) { where.push("created_at < DATE_ADD(?, INTERVAL 1 DAY)"); values.push(`${to} 00:00:00`); }
-    if (search) {
-      where.push("(entity_id LIKE ? OR entity_label LIKE ? OR actor_name LIKE ? OR description LIKE ? OR action LIKE ? OR module LIKE ? OR entity_type LIKE ?)");
-      const term = `%${search}%`; values.push(term, term, term, term, term, term, term);
-    }
-
-    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
-    const [[countRow]] = await db.query(`SELECT COUNT(*) AS total FROM audit_logs ${clause}`, values);
-    const [logs] = await db.query(
-      `SELECT id, module, entity_type, entity_id, entity_label, action, actor_type, actor_id, actor_name, description, old_values, new_values, metadata, ip_address, request_id, created_at
-       FROM audit_logs ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
-      [...values, limit, offset]
-    );
-
-    // Filter choices are loaded independently of the active filters, so changing
-    // one filter never removes the other available choices from its dropdown.
-    const [moduleRows] = await db.query("SELECT DISTINCT module FROM audit_logs WHERE module IS NOT NULL AND module <> '' ORDER BY module ASC");
-    const [actionRows] = await db.query("SELECT DISTINCT action FROM audit_logs WHERE action IS NOT NULL AND action <> '' ORDER BY action ASC");
-
-    const total = Number(countRow?.total || 0);
-    const pages = Math.max(1, Math.ceil(total / limit));
-    const parsedLogs = logs.map((log) => ({
-      ...log,
-      old_values: parseJson(log.old_values, log.old_values),
-      new_values: parseJson(log.new_values, log.new_values),
-      metadata: parseJson(log.metadata, log.metadata)
-    }));
-
-    return res.json({
-      success: true,
-      logs: parsedLogs,
-      total,
-      page,
-      limit,
-      pages,
-      modules: moduleRows.map((row) => row.module),
-      actions: actionRows.map((row) => row.action),
-      // Keep the nested shape too for compatibility with clients already using it.
-      pagination: { page, limit, total, totalPages: pages }
-    });
-  } catch (error) {
-    console.error("Load audit logs error:", error);
-    return res.status(500).json({ message: "Unable to load audit logs. Check the audit_logs table and database migration." });
+    const clause=where.length?"WHERE "+where.join(" AND "):"";
+    const [[countRow]]=await db.query(`SELECT COUNT(*) AS total FROM audit_logs ${clause}`,values);
+    const [logs]=await db.query(
+      `SELECT id,module,entity_type,entity_id,entity_label,action,actor_type,actor_id,actor_name,old_values,new_values,metadata,ip_address,request_id,created_at
+       FROM audit_logs ${clause} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,[...values,limit,(page-1)*limit]);
+    const [moduleRows]=await db.query("SELECT DISTINCT module FROM audit_logs WHERE module IS NOT NULL AND module <> '' ORDER BY module ASC");
+    const [actionRows]=await db.query("SELECT DISTINCT action FROM audit_logs WHERE action IS NOT NULL AND action <> '' ORDER BY action ASC");
+    const total=Number(countRow?.total||0),pages=Math.max(1,Math.ceil(total/limit));
+    const safeFilter=value=>typeof value==="string"&&/^[a-zA-Z0-9_ -]{1,80}$/.test(value);
+    return res.json({success:true,logs:logs.map(log=>sanitizeAuditLog(log,req.admin.role==="master")),
+      total,page,limit,pages,modules:moduleRows.map(row=>row.module).filter(safeFilter),
+      actions:actionRows.map(row=>row.action).filter(safeFilter),pagination:{page,limit,total,totalPages:pages}});
+  }catch(error){
+    console.error("Load audit logs error:",error.code||error.name);
+    return res.status(error.status===400?400:500).json({message:error.status===400?error.message:"Unable to load audit logs."});
   }
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ================= ADMIN NOTIFICATIONS =================
 
@@ -546,14 +481,10 @@ function normalizeSections(value) {
 
 // ================= DATABASE TEST =================
 
-app.get("/api/test-db", requireAdmin, requirePermission("settings", "view"), async (req, res) => {
+app.get("/api/test-db", requireAdmin, requireMasterAdmin, async (req, res) => {
   try {
-    const [rows] = await db.query("SELECT DATABASE() AS db");
-
-    res.json({
-      success: true,
-      database: rows[0].db
-    });
+    await db.query("SELECT 1 AS ok");
+    res.json({ success: true });
   } catch (error) {
     console.error(error);
     res.status(500).json({ success: false });
@@ -563,7 +494,7 @@ app.get("/api/test-db", requireAdmin, requirePermission("settings", "view"), asy
 // ================= SPECIFICATION TEMPLATES =================
 
 // Get all templates
-app.get("/api/spec-templates", async (req, res) => {
+app.get("/api/spec-templates", requireAdmin, requirePermission("products", "view"), async (req, res) => {
   try {
     const [templates] = await db.query(
       `SELECT id, name, category, description,
@@ -670,7 +601,8 @@ app.get("/api/products", async (req, res) => {
       SELECT id, name, description, price, image_type, created_at,
              category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
              warranty, specifications, refund_enabled, replacement_enabled,
-             refund_days, replacement_days, payment_availability
+             refund_days, replacement_days,
+             is_new_arrival, is_best_offer, payment_availability
       FROM products
       WHERE is_published = 1
       ORDER BY id DESC
@@ -695,7 +627,8 @@ app.get("/api/admin/products", requireAdmin, requirePermission("products", "view
       SELECT id, name, description, price, image_type, created_at,
              category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
              warranty, specifications, refund_enabled, replacement_enabled,
-             refund_days, replacement_days, payment_availability, is_published
+             refund_days, replacement_days, is_published,
+             is_new_arrival, is_best_offer, payment_availability
       FROM products
       ORDER BY id DESC
     `);
@@ -719,7 +652,8 @@ app.get("/api/products/:id", async (req, res) => {
       `SELECT id, name, description, price, image_type, created_at,
               category, brand, model, sku, hsn_code, gst_rate, price_includes_gst, mrp, stock_quantity, delivery_charge,
               warranty, specifications, refund_enabled, replacement_enabled,
-              refund_days, replacement_days, payment_availability
+              refund_days, replacement_days,
+              is_new_arrival, is_best_offer, payment_availability
        FROM products
        WHERE id = ? AND is_published = 1`,
       [req.params.id]
@@ -952,19 +886,43 @@ app.post("/api/products/:id/images", requireAdmin, requirePermission("products",
   }
 });
 
+function normalizeProductOptions(body, isUpdate = false) {
+  function parseFlag(value) {
+    if (value === undefined) return isUpdate ? null : 0;
+
+    const normalized = String(value).trim().toLowerCase();
+    if (["1", "true", "on"].includes(normalized)) return 1;
+    if (["0", "false", "off"].includes(normalized)) return 0;
+    return undefined;
+  }
+
+  const newArrival = parseFlag(body.is_new_arrival);
+  const bestOffer = parseFlag(body.is_best_offer);
+
+  const paymentAvailability = body.payment_availability === undefined
+    ? (isUpdate ? null : "both")
+    : String(body.payment_availability).trim().toLowerCase();
+
+  if (
+    newArrival === undefined ||
+    bestOffer === undefined ||
+    (paymentAvailability !== null &&
+      !["cod", "online", "both"].includes(paymentAvailability))
+  ) {
+    return null;
+  }
+
+  return { newArrival, bestOffer, paymentAvailability };
+}
+
 // Add product
 app.post("/api/products", requireAdmin, requirePermission("products", "create"), upload.array("images", 4), async (req, res) => {
   try {
     const {
       name, description, price, category, brand, model, sku,
       mrp, stock_quantity, warranty, delivery_charge, hsn_code, gst_rate, price_includes_gst,
-      refund_enabled, replacement_enabled, refund_days, replacement_days, payment_availability
+      refund_enabled, replacement_enabled, refund_days, replacement_days
     } = req.body;
-
-    const paymentAvailabilityValue = payment_availability || "both";
-    if (!["cod", "online", "both"].includes(paymentAvailabilityValue)) {
-      return res.status(400).json({ message: "Payment availability must be cod, online, or both." });
-    }
 
     if (
       !name?.trim() ||
@@ -974,6 +932,14 @@ app.post("/api/products", requireAdmin, requirePermission("products", "create"),
     ) {
       return res.status(400).json({
         message: "Valid product name and price are required"
+      });
+    }
+
+    const productOptions = normalizeProductOptions(req.body);
+
+    if (!productOptions) {
+      return res.status(400).json({
+        message: "Invalid homepage or payment settings"
       });
     }
 
@@ -1052,8 +1018,9 @@ app.post("/api/products", requireAdmin, requirePermission("products", "create"),
          (name, description, price, image_data, image_type,
           category, brand, model, sku, hsn_code, gst_rate, price_includes_gst,
           mrp, stock_quantity, delivery_charge, warranty, specifications,
-          refund_enabled, replacement_enabled, refund_days, replacement_days, payment_availability, is_published)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+          refund_enabled, replacement_enabled, refund_days, replacement_days,
+          is_new_arrival, is_best_offer, payment_availability, is_published)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
         [
           name.trim(), description || "", Number(price),
           firstImage ? firstImage.buffer : null,
@@ -1062,7 +1029,9 @@ app.post("/api/products", requireAdmin, requirePermission("products", "create"),
           hsnCodeValue, gstRateValue, priceIncludesGstValue,
           mrpValue, stockValue, deliveryChargeValue, warranty || null,
           JSON.stringify({ sections }), refundEnabledValue, replacementEnabledValue,
-          refundDaysValue, replacementDaysValue, paymentAvailabilityValue
+          refundDaysValue, replacementDaysValue,
+          productOptions.newArrival, productOptions.bestOffer,
+          productOptions.paymentAvailability
         ]
       );
 
@@ -1104,13 +1073,8 @@ app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit")
     const {
       name, description, price, category, brand, model, sku,
       mrp, stock_quantity, warranty, delivery_charge, hsn_code, gst_rate, price_includes_gst,
-      refund_enabled, replacement_enabled, refund_days, replacement_days, payment_availability
+      refund_enabled, replacement_enabled, refund_days, replacement_days
     } = req.body;
-
-    const paymentAvailabilityValue = payment_availability || "both";
-    if (!["cod", "online", "both"].includes(paymentAvailabilityValue)) {
-      return res.status(400).json({ message: "Payment availability must be cod, online, or both." });
-    }
 
     if (
       !name?.trim() ||
@@ -1120,6 +1084,14 @@ app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit")
     ) {
       return res.status(400).json({
         message: "Valid product name and price are required"
+      });
+    }
+
+    const productOptions = normalizeProductOptions(req.body, true);
+
+    if (!productOptions) {
+      return res.status(400).json({
+        message: "Invalid homepage or payment settings"
       });
     }
 
@@ -1207,7 +1179,9 @@ app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit")
       replacementEnabledValue,
       refundDaysValue,
       replacementDaysValue,
-      paymentAvailabilityValue
+      productOptions.newArrival,
+      productOptions.bestOffer,
+      productOptions.paymentAvailability
     ];
 
     let sql = `UPDATE products SET
@@ -1230,7 +1204,9 @@ app.put("/api/products/:id", requireAdmin, requirePermission("products", "edit")
       replacement_enabled = ?,
       refund_days = ?,
       replacement_days = ?,
-      payment_availability = ?`;
+      is_new_arrival = COALESCE(?, is_new_arrival),
+      is_best_offer = COALESCE(?, is_best_offer),
+      payment_availability = COALESCE(?, payment_availability)`;
 
     if (req.file) {
       sql += ", image_data = ?, image_type = ?";
@@ -1368,16 +1344,16 @@ app.get(/.*/, (req, res, next) => {
 // ================= ERROR HANDLER =================
 
 app.use((err, req, res, next) => {
-  console.error("Application error:", err);
+  console.error("Application error:", err.code || err.name || "Error", req.auditRequestId || "");
 
   if (res.headersSent) {
     return next(err);
   }
 
-  const statusCode = Number.isInteger(err.status) ? err.status : 500;
-  const message = process.env.NODE_ENV === "production"
-    ? "Request failed"
-    : (err.message || "Request failed");
+  const statusCode = Number.isInteger(err.status) && err.status >= 400 && err.status <= 599 ? err.status : 500;
+  const message = statusCode >= 500 ? "Request failed" :
+    err.message === "Request origin is not allowed" ? err.message :
+    statusCode === 413 ? "Request is too large" : "Invalid request";
 
   return res.status(statusCode).json({ message });
 });

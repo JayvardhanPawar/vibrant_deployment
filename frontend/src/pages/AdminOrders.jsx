@@ -35,7 +35,13 @@ const FINAL = ["delivered", "cancelled"];
 const matches = (order, value) => {
   if (value === "all") return true;
   if (value === "in_progress") return IN_PROGRESS.includes(order.order_status);
-  return order.order_status === value || order.shipping_status === value;
+  if (value === "awaiting_payment") return order.payment_method === "razorpay" &&
+    order.payment_status === "pending" && !FINAL.includes(order.order_status);
+  if (value === "cod_payment_pending") return order.payment_method === "cod" &&
+    order.order_status === "delivered" && order.payment_status === "pending" && !Number(order.is_replacement);
+  if (value === "refund_review") return order.order_status === "cancelled" && order.payment_status === "paid";
+  if (value === "delivery_failed") return !FINAL.includes(order.order_status) && order.shipping_status === "delivery_failed";
+  return order.order_status === value;
 };
 
 // Local calendar date (not UTC), so early-morning orders fall on the right day.
@@ -206,7 +212,7 @@ export default function AdminOrders() {
   }, []);
 
   async function updateStatus(order, status) {
-    if (status === order.order_status) return;
+    if (status === order.order_status || busy || !(order.allowed_statuses || []).includes(status)) return;
 
     // Delivered and cancelled lock the order, so confirm first.
     if (FINAL.includes(status) &&
@@ -312,7 +318,7 @@ export default function AdminOrders() {
               <label className="cod-field">
                 Status
                 <select value={filter} onChange={e => setFilter(e.target.value)}>
-                  {["all", "in_progress", ...STATUSES].map(value => (
+                  {["all", "in_progress", "awaiting_payment", "cod_payment_pending", "refund_review", "delivery_failed", ...STATUSES].map(value => (
                     <option key={value} value={value}>
                       {value === "all" ? "All statuses" : label(value)} ({countFor(value)})
                     </option>
@@ -374,6 +380,7 @@ export default function AdminOrders() {
               {shown.map(o => {
                 const isExpanded = expanded === o.id;
                 const isBusy = busy === String(o.id);
+                const allowed = o.allowed_statuses || [];
                 const toggle = () => setExpanded(isExpanded ? null : o.id);
                 return (
                   <article key={o.id} className={`cod-item ${isExpanded ? "open" : ""}`}>
@@ -383,17 +390,19 @@ export default function AdminOrders() {
                         {o.customer_name || `Customer #${o.customer_id}`}
                       </span>
                       <span className="cod-cell cod-muted cod-hide-md">{dateTime(o.created_at)}</span>
-                      <span className="cod-cell cod-method cod-hide-md">{o.payment_method || "—"}</span>
+                      <span className="cod-cell cod-method cod-hide-md">
+                        {String(o.payment_method || "—").toUpperCase()} · {label(o.payment_status)}
+                      </span>
                       <span className="cod-amount">{money(o.total_amount)}</span>
                       <span className="cod-state" onClick={e => e.stopPropagation()}>
                         {canEditOrders ? <select
                           className="cod-select"
                           aria-label={`Status of order ${o.order_number}`}
                           value={o.order_status}
-                          disabled={isBusy || FINAL.includes(o.order_status)}
+                          disabled={Boolean(busy) || !allowed.length}
                           onChange={e => updateStatus(o, e.target.value)}
                         >
-                          {STATUSES.map(s => (
+                          {[o.order_status, ...allowed].map(s => (
                             <option key={s} value={s}>
                               {isBusy && s === o.order_status ? "Updating…" : label(s)}
                             </option>
@@ -445,6 +454,13 @@ export default function AdminOrders() {
                           />
                         </div>
 
+                        {o.fulfilment_block_reason && !FINAL.includes(o.order_status) && (
+                          <div className="cod-note">{o.fulfilment_block_reason}</div>
+                        )}
+                        {o.delivery_staff_name && <div className="cod-note">Delivery staff: {o.delivery_staff_name}</div>}
+                        {o.order_status === "cancelled" && o.payment_status === "paid" && (
+                          <div className="cod-note">Payment received. Review refund before closing this case.</div>
+                        )}
                         {o.order_status === "packing" && (
                           <div className="cod-note">Packing has started. Customer cancellation is locked.</div>
                         )}

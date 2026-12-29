@@ -1,10 +1,11 @@
 
 import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Mail, Lock, LogIn } from "lucide-react";
 import Navbar from "../components/Navbar";
 import {
   customerApiRequest,
+  getCustomerRedirect,
   saveCustomerSession
 } from "../services/customerApi";
 
@@ -468,8 +469,12 @@ const css = `
 export default function CustomerLogin() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const redirect = getCustomerRedirect(searchParams.get("redirect"));
+  const registerPath = redirect === "/" ? "/register" : `/register?redirect=${encodeURIComponent(redirect)}`;
+  const registrationMessage = typeof location.state?.message === "string" ? location.state.message : "";
 
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(typeof location.state?.email === "string" ? location.state.email : "");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -495,13 +500,7 @@ export default function CustomerLogin() {
       // Save the actual JWT token and customer profile.
       saveCustomerSession(data.token, data.customer);
 
-      const redirect = searchParams.get("redirect");
-
-      navigate(
-        redirect && redirect.startsWith("/")
-          ? redirect
-          : "/"
-      );
+      navigate(redirect, { replace: true });
 
     } catch (err) {
       setError(err.message || "Unable to log in. Please try again.");
@@ -527,6 +526,12 @@ export default function CustomerLogin() {
           <p className="customer-auth-subtitle">
             Login to your customer account.
           </p>
+
+          {registrationMessage && (
+            <p role="status" style={{ background: "#ecfdf3", color: "#17643b", border: "1px solid #b7e6c8", padding: "12px", borderRadius: 10, marginBottom: 16 }}>
+              {registrationMessage}
+            </p>
+          )}
 
           <form onSubmit={handleSubmit}>
             <label>Email address</label>
@@ -585,7 +590,7 @@ export default function CustomerLogin() {
 
           <p className="customer-auth-footer">
             New customer?{" "}
-            <Link to="/register">Create an account</Link>
+            <Link to={registerPath}>Create an account</Link>
           </p>
         </section>
       </main>

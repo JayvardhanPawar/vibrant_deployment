@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { apiRequest } from "../services/api";
 import Navbar from "../components/Navbar";
 import useAdminPermissions from "../hooks/useAdminPermissions";
+import { downloadCsv } from "../utils/reportCsv";
 
 const money = value =>
   `₹${Number(value || 0).toLocaleString("en-IN", {
@@ -90,8 +91,8 @@ const css = `
 
 .cod-dates{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:12px;border-bottom:1px solid var(--line)}
 .cod-field{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
-.cod-field input{height:40px;min-width:160px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:14px "DM Sans",system-ui,sans-serif}
-.cod-field input:focus{outline:2px solid rgba(215,25,45,.25);border-color:var(--red)}
+.cod-field input,.cod-field select{height:40px;min-width:160px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:14px "DM Sans",system-ui,sans-serif}
+.cod-field input:focus,.cod-field select:focus{outline:2px solid rgba(215,25,45,.25);border-color:var(--red)}
 .cod-quick{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
 .cod-quick button{height:40px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 13px;font:inherit;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer}
 .cod-quick button.active{background:var(--red);border-color:var(--red);color:#fff}
@@ -181,6 +182,7 @@ export default function AdminCODCollections() {
   const [status, setStatus] = useState("all");
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
+  const [dateBasis, setDateBasis] = useState("created_at");
   const [to, setTo] = useState("");
   const [notes, setNotes] = useState({});
   const [noteError, setNoteError] = useState(null);
@@ -207,15 +209,17 @@ export default function AdminCODCollections() {
     load();
   }, [load]);
 
-  // Filter by submitted date, using the IST calendar day.
+  // Filter by the selected submission or verification/rejection event date (IST).
   const dated = useMemo(
     () =>
       collections.filter(item => {
+        if (dateBasis === "verified_at" && item.collection_status !== "verified") return false;
+        if (dateBasis === "rejected_at" && item.collection_status !== "rejected") return false;
         if (!from && !to) return true;
-        const day = getISTDateKey(item.created_at);
+        const day = getISTDateKey(item[dateBasis]);
         return day !== "" && (!from || day >= from) && (!to || day <= to);
       }),
-    [collections, from, to]
+    [collections, from, to, dateBasis]
   );
 
   const counts = useMemo(
@@ -244,6 +248,17 @@ export default function AdminCODCollections() {
 
   const total = list => list.reduce((sum, item) => sum + Number(item.amount || 0), 0);
 
+  function exportCollections() {
+    const csvAmount = value => value == null || value === "" || !Number.isFinite(Number(value)) ? "" : Number(value);
+    downloadCsv(`vib-cod-${dateBasis}-${from || "all"}-to-${to || "all"}.csv`, [
+      ["COD collection attempts (IST)", "Date basis", dateBasis, "From", from || "All", "To", to || "All", "Status", status],
+      ["Verified collections are not additional revenue; rejected attempts are not receipts."], [],
+      ["Order", "Collection ID", "Staff", "Method", "Order total", "Collection amount", "Collection status", "Order payment status", "Transaction reference", "Submitted (IST)", "Verified (IST)", "Rejected (IST)"],
+      ...visible.map(x => [x.order_number, String(x.id), x.delivery_staff_name, x.collection_method, csvAmount(x.total_amount), csvAmount(x.amount), x.collection_status, x.payment_status,
+        x.transaction_reference, dateTime(x.created_at), dateTime(x.verified_at), dateTime(x.rejected_at)])
+    ]);
+  }
+
   async function review(item, action) {
     const note = String(notes[item.id] || "").trim();
 
@@ -254,7 +269,7 @@ export default function AdminCODCollections() {
 
     const prompt =
       action === "verify"
-        ? `Verify COD collection for ${item.order_number} of ${money(item.amount)}? This will mark the order payment as Paid.`
+        ? `Confirm you have checked the actual cash receipt or bank/UPI credit for ${item.order_number} of ${money(item.amount)}. Verification marks the order payment as Paid. Do not verify based only on a screenshot.`
         : `Reject COD collection for ${item.order_number}? The order payment will remain Pending.`;
 
     if (!window.confirm(prompt)) return;
@@ -283,7 +298,7 @@ export default function AdminCODCollections() {
   }
 
   const filters = [
-    ["all", "All", "Total collections", dated],
+    ["all", "All", "Collection attempts", dated],
     ["submitted", "Pending", "Awaiting verification", counts.submitted],
     ["verified", "Verified", "Verified", counts.verified],
     ["rejected", "Rejected", "Rejected", counts.rejected]
@@ -307,11 +322,12 @@ export default function AdminCODCollections() {
           <div>
             <span className="cod-eyebrow">PAYMENT CONTROL</span>
             <h1>COD Collection Verification</h1>
-            <p>Order payment is marked Paid only after admin verification.</p>
+            <p>Confirm actual receipt before verification. Pending and rejected attempts are not revenue.</p>
           </div>
-          <button type="button" className="cod-refresh" onClick={load} disabled={loading}>
-            {loading ? "Refreshing…" : "↻ Refresh"}
-          </button>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            <button type="button" className="cod-refresh" onClick={exportCollections} disabled={loading || !!error}>Export CSV</button>
+            <button type="button" className="cod-refresh" onClick={load} disabled={loading}>{loading ? "Refreshing…" : "↻ Refresh"}</button>
+          </div>
         </header>
 
         <section className="cod-stats" aria-label="COD collection summary">
@@ -360,6 +376,14 @@ export default function AdminCODCollections() {
           </div>
 
           <div className="cod-dates">
+            <label className="cod-field">
+              Date basis (IST)
+              <select value={dateBasis} onChange={e => {setDateBasis(e.target.value);setStatus("all");}}>
+                <option value="created_at">Submitted date</option>
+                <option value="verified_at">Verified date</option>
+                <option value="rejected_at">Rejected date</option>
+              </select>
+            </label>
             <label className="cod-field">
               From date
               <input type="date" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} />

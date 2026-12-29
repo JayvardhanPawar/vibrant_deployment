@@ -417,6 +417,7 @@ export default function AdminOrderDetail() {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
+  const [trackingNumber, setTrackingNumber] = useState("");
   const [refund, setRefund] = useState(null);
   const [refundMethod, setRefundMethod] = useState("upi");
   const [refundReference, setRefundReference] = useState("");
@@ -461,20 +462,11 @@ export default function AdminOrderDetail() {
 
   useEffect(() => { load(); }, [load]);
 
-  const ORDER_STATUSES = [
-    "pending_confirmation",
-    "confirmed",
-    "processing",
-    "packing",
-    "ready_to_ship",
-    "shipped",
-    "delivered",
-    "cancelled"
-  ];
   const FINAL_ORDER_STATUSES = ["delivered", "cancelled"];
 
   async function updateOrderStatus(nextStatus) {
-    if (!order || nextStatus === order.order_status) return;
+    if (!order || statusSaving || nextStatus === order.order_status ||
+        !(order.allowed_statuses || []).includes(nextStatus)) return;
 
     if (FINAL_ORDER_STATUSES.includes(nextStatus) &&
         !window.confirm(`Mark order ${order.order_number} as ${label(nextStatus)}? This action is final and cannot be changed from the admin screen.`)) {
@@ -487,9 +479,13 @@ export default function AdminOrderDetail() {
     try {
       await apiRequest(`/orders/admin/${id}/status`, {
         method: "PATCH",
-        body: JSON.stringify({ order_status: nextStatus })
+        body: JSON.stringify({
+          order_status: nextStatus,
+          ...(nextStatus === "shipped" && trackingNumber.trim() ? { tracking_number: trackingNumber.trim() } : {})
+        })
       });
       setMessage(`Order ${order.order_number} updated to ${label(nextStatus)}.`);
+      setTrackingNumber("");
       await load();
     } catch (e) {
       setError(e.message || "Unable to update order status.");
@@ -499,6 +495,7 @@ export default function AdminOrderDetail() {
   }
 
   async function assign() {
+    if (saving || order?.assignment_locked || (!assignedStaff && !order?.can_unassign_delivery)) return;
     setSaving(true); setError(""); setMessage("");
     try {
       await apiRequest(`/delivery/admin/orders/${id}/assign`, {
@@ -556,6 +553,7 @@ export default function AdminOrderDetail() {
   }
 
   async function createRefund() {
+    if (!refundEligible || refundSaving) return;
     const isReturnRefund = Boolean(order?.product_return);
     const confirmText = isReturnRefund
       ? "Record the refund for the returned products only? The refund will remain Processing until you confirm the money has been returned."
@@ -587,9 +585,26 @@ export default function AdminOrderDetail() {
     try {
       await apiRequest(`/delivery/admin/refunds/${refund.id}/status`, {
         method: "PATCH",
-        body: JSON.stringify({ refund_status: status, admin_note: refundNote })
+        body: JSON.stringify({ refund_status: status, admin_note: refundNote, transaction_reference: refundReference })
       });
       setMessage(status === "refunded" ? "Refund completed." : "Refund marked failed.");
+      setRefundReference(""); setRefundNote("");
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setRefundSaving(false); }
+  }
+
+  async function retryRefund() {
+    if (refundSaving || refund?.refund_status !== "failed") return;
+    if (!window.confirm("Record a new manual refund attempt? This action does not transfer money.")) return;
+    setRefundSaving(true); setError(""); setMessage("");
+    try {
+      await apiRequest(`/delivery/admin/refunds/${refund.id}/retry`, {
+        method: "PATCH",
+        body: JSON.stringify({ transaction_reference: refundReference, admin_note: refundNote })
+      });
+      setRefundReference(""); setRefundNote("");
+      setMessage("Refund retry recorded as processing. Verify the actual transfer before confirming.");
       await load();
     } catch (e) { setError(e.message); }
     finally { setRefundSaving(false); }
@@ -720,11 +735,20 @@ export default function AdminOrderDetail() {
     finally { setReturnSaving(false); }
   }
 
-  const locked = order?.order_status === "delivered" || order?.order_status === "cancelled";
-  const returnRefundAmount = (order?.product_return?.items || []).reduce(
-    (total, item) => total + Number(item.unit_price || 0) * Number(item.quantity || 0), 0
-  );
+  const locked = Boolean(order?.assignment_locked);
+  const allowedStatuses = order?.allowed_statuses || [];
+  const returnRefundAmount = order?.product_return?.refund_estimate;
   const isReplacementRequest = order?.product_return?.request_type === "replacement";
+  const refundEligible = order?.payment_status === "paid" && (order?.product_return
+    ? order.order_status === "delivered" && order.product_return.request_type === "refund" &&
+      order.product_return.return_status === "refund_pending" && order.product_return.inspection_result === "passed" &&
+      Number(returnRefundAmount) > 0 && !!order.product_return.refund_destination
+    : order.order_status === "cancelled");
+  const replacementCurrent = order?.product_return?.replacement_status || "packed";
+  const replacementStages = ["packed", "shipped", "out_for_delivery", "delivered"];
+  const replacementNext = replacementStages[replacementStages.indexOf(replacementCurrent) + 1];
+  const replacementOptions = [replacementCurrent,
+    ...(!order?.product_return?.replacement_delivery_staff_id && replacementNext ? [replacementNext] : [])];
   const requestLabel = isReplacementRequest ? "Replacement" : "Refund";
 
   return (
@@ -790,13 +814,19 @@ export default function AdminOrderDetail() {
                 <label htmlFor="order-status">Order status</label>
                 {canEditOrders ? (
                   <>
+                    {allowedStatuses.includes("shipped") && order.payment_method === "razorpay" && !Number(order.is_replacement) && (
+                      <>
+                        <label htmlFor="dispatch-tracking">Courier tracking / dispatch reference (optional)</label>
+                        <input id="dispatch-tracking" maxLength={150} value={trackingNumber} onChange={e => setTrackingNumber(e.target.value)} placeholder="Enter AWB or dispatch reference before marking shipped" />
+                      </>
+                    )}
                     <select
                       id="order-status"
                       value={order.order_status || "pending_confirmation"}
-                      disabled={statusSaving || FINAL_ORDER_STATUSES.includes(order.order_status)}
+                      disabled={statusSaving || !allowedStatuses.length}
                       onChange={e => updateOrderStatus(e.target.value)}
                     >
-                      {[...new Set([...ORDER_STATUSES, order.order_status].filter(Boolean))].map(status => (
+                      {[order.order_status, ...allowedStatuses].map(status => (
                         <option key={status} value={status}>{label(status)}</option>
                       ))}
                     </select>
@@ -804,8 +834,11 @@ export default function AdminOrderDetail() {
                       Update the order through confirmation, processing, packing, dispatch and delivery.
                       Delivered and cancelled orders are final.
                     </p>
-                    {FINAL_ORDER_STATUSES.includes(order.order_status) && (
-                      <p className="adm-warn">This order is {label(order.order_status).toLowerCase()} and its status is locked.</p>
+                    {order.fulfilment_block_reason && (
+                      <p className="adm-warn">{order.fulfilment_block_reason}</p>
+                    )}
+                    {order.order_status === "cancelled" && order.payment_status === "paid" && !refund && (
+                      <p className="adm-warn">Payment received for this cancelled order. Review the Refund section; no automatic refund is issued.</p>
                     )}
                   </>
                 ) : (
@@ -888,11 +921,13 @@ export default function AdminOrderDetail() {
                         Inspection passed. You can now record the return refund in the Refund section.
                       </p>
                     )}
-                    {isReplacementRequest && order.product_return.return_status !== "rejected" && order.product_return.return_status !== "cancelled" && (
+                    {isReplacementRequest && order.product_return.inspection_result === "passed" &&
+                      ["replacement_pending", "replacement_delivered"].includes(order.product_return.return_status) && (
                       <div className="adm-assign" style={{ marginTop: 22, paddingTop: 20, borderTop: "1px solid var(--line)" }}>
                         <h3 style={{ margin: "0 0 4px", color: "var(--a3)" }}>Replacement dispatch tracking</h3>
                         <p className="adm-muted">Tracking is attached to this original order. Saving will not create another order or payment.</p>
-                        {order.product_return.return_status === "replacement_pending" && order.product_return.replacement_status !== "delivered" && (
+                        {order.product_return.return_status === "replacement_pending" && order.product_return.replacement_status !== "delivered" &&
+                          (order.product_return.replacement_delivery_staff_id || replacementCurrent === "packed") && (
                           <div style={{ margin: "14px 0", padding: 14, border: "1px solid var(--line)", borderRadius: 12 }}>
                             <label htmlFor="replacement-delivery-staff">Assign replacement delivery partner</label>
                             <select
@@ -936,11 +971,9 @@ export default function AdminOrderDetail() {
                           <>
                             <label htmlFor="replacement-status">Replacement status</label>
                             <select id="replacement-status" value={replacementStatus} hidden={!canEditReturns} onChange={e => setReplacementStatus(e.target.value)}>
-                              <option value="packed">Packed</option>
-                              <option value="shipped">Shipped</option>
-                              <option value="out_for_delivery">Out for delivery</option>
-                              <option value="delivered">Delivered</option>
+                              {replacementOptions.map(status => <option key={status} value={status}>{label(status)}</option>)}
                             </select>
+                            {order.product_return.replacement_delivery_staff_id && <p className="adm-muted">The assigned delivery partner advances the delivery status. Admin can update tracking details at the current stage.</p>}
                             <label htmlFor="replacement-courier">Courier name</label>
                             <input id="replacement-courier" value={replacementCourier} hidden={!canEditReturns} onChange={e => setReplacementCourier(e.target.value)} placeholder="e.g. Delhivery, Blue Dart" />
                             <label htmlFor="replacement-tracking-number">Tracking / AWB number</label>
@@ -972,16 +1005,21 @@ export default function AdminOrderDetail() {
                   )}
                   <div className="adm-assign">
                     <label htmlFor="delivery-staff">Delivery staff</label>
-                    <select id="delivery-staff" value={assignedStaff} hidden={!canEditOrders} onChange={e => setAssignedStaff(e.target.value)}>
-                      <option value="">Unassigned</option>
-                      {staff.filter(person => person.is_active).map(person => (
+                    <p className="adm-muted">Currently assigned: {order.delivery_staff_name || "Not assigned"}</p>
+                    <select id="delivery-staff" value={assignedStaff} hidden={!canEditOrders} disabled={locked || saving} onChange={e => setAssignedStaff(e.target.value)}>
+                      <option value="" disabled={!order.can_unassign_delivery}>Unassigned</option>
+                      {order.delivery_staff_id && !staff.some(person => String(person.id) === String(order.delivery_staff_id) && Number(person.is_active) === 1) && (
+                        <option value={String(order.delivery_staff_id)} disabled>{order.delivery_staff_name || "Previous staff"} (inactive)</option>
+                      )}
+                      {staff.filter(person => Number(person.is_active) === 1).map(person => (
                         <option key={person.id} value={person.id}>{person.full_name} — {person.mobile}</option>
                       ))}
                     </select>
-                    <button type="button" className="adm-btn adm-btn-primary" disabled={saving || locked} hidden={!canEditOrders} onClick={assign}>
+                    <button type="button" className="adm-btn adm-btn-primary" disabled={saving || locked || (!assignedStaff && !order.can_unassign_delivery) || String(assignedStaff) === String(order.delivery_staff_id || "")} hidden={!canEditOrders} onClick={assign}>
                       {saving ? "Saving…" : "Save assignment"}
                     </button>
                     {locked && <p className="adm-warn">Assignment is locked for delivered or cancelled orders.</p>}
+                    {!locked && !order.can_unassign_delivery && <p className="adm-muted">Dispatched orders must stay assigned. You can reassign to another active staff member.</p>}
                     {order.payment_method === "cod" && order.cod_collection && (
                       <div className="adm-muted" style={{ marginTop: 12 }}>
                         <strong>COD collection: </strong>
@@ -1006,36 +1044,50 @@ export default function AdminOrderDetail() {
                     {refund.admin_note && <p className="adm-muted">Note: {refund.admin_note}</p>}
                     {refund.refund_status === "processing" && (
                       <div className="adm-assign">
-                        <label htmlFor="refund-note">Admin note (optional)</label>
+                        <label htmlFor="refund-confirm-reference">Confirmed transfer reference (required to complete)</label>
+                        <input id="refund-confirm-reference" value={refundReference} onChange={e => setRefundReference(e.target.value)}
+                          placeholder={refund.transaction_reference || "Enter actual bank / UPI transfer reference"} maxLength={150} hidden={!canEditRefunds} />
+                        <label htmlFor="refund-note">Admin note (required if failed)</label>
                         <textarea id="refund-note" rows="3" value={refundNote} hidden={!canCreateRefunds && !canEditRefunds} onChange={e => setRefundNote(e.target.value)} />
-                        <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving} hidden={!canEditRefunds} onClick={() => updateRefundStatus("refunded")}>
+                        <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving || !(refundReference.trim() || refund.transaction_reference)} hidden={!canEditRefunds} onClick={() => updateRefundStatus("refunded")}>
                           {refundSaving ? "Saving…" : "Confirm money returned"}
                         </button>
-                        <button type="button" className="adm-btn adm-btn-danger" disabled={refundSaving} hidden={!canEditRefunds} onClick={() => updateRefundStatus("failed")}>
+                        <button type="button" className="adm-btn adm-btn-danger" disabled={refundSaving || !refundNote.trim()} hidden={!canEditRefunds} onClick={() => updateRefundStatus("failed")}>
                           Mark refund failed
                         </button>
                       </div>
                     )}
+                    {refund.refund_status === "failed" && canEditRefunds && (
+                      <div className="adm-assign">
+                        <label htmlFor="refund-retry-reference">New transfer reference (optional until completion)</label>
+                        <input id="refund-retry-reference" value={refundReference} onChange={e => setRefundReference(e.target.value)} maxLength={150} />
+                        <label htmlFor="refund-retry-note">Retry note</label>
+                        <textarea id="refund-retry-note" value={refundNote} rows="3" onChange={e => setRefundNote(e.target.value)} />
+                        <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving || (!!refundReference.trim() && refundReference.trim() === refund.transaction_reference)} onClick={retryRefund}>
+                          {refundSaving ? "Saving…" : "Retry manual refund"}
+                        </button>
+                      </div>
+                    )}
                   </>
-                ) : order.payment_status === "paid" && (!order.product_return || (order.product_return.return_status === "refund_pending" && order.product_return.inspection_result === "passed")) ? (
+                ) : refundEligible ? (
                   <div className="adm-assign">
                     <p className="adm-muted">{order.product_return ? "Record the refund for the returned products only. The backend calculates the return-item amount. The refund remains Processing until you confirm the money has been returned." : "Record a full manual refund. The order will remain Paid until you confirm that the money has been returned."}</p>
                     <label htmlFor="refund-method">Refund method</label>
-                    <select id="refund-method" value={refundMethod} hidden={!canCreateRefunds} onChange={e => setRefundMethod(e.target.value)}>
+                    <select id="refund-method" value={refundMethod} hidden={!canCreateRefunds} disabled={!!order.product_return} onChange={e => setRefundMethod(e.target.value)}>
                       <option value="upi">UPI</option>
                       <option value="bank_transfer">Bank transfer</option>
                     </select>
-                    <label htmlFor="refund-reference">Transaction reference {refundMethod === "upi" ? "(required)" : "(optional)"}</label>
+                    <label htmlFor="refund-reference">Transaction reference (optional until completion)</label>
                     <input id="refund-reference" value={refundReference} hidden={!canCreateRefunds} onChange={e => setRefundReference(e.target.value)} maxLength={150} />
                     <label htmlFor="refund-note-new">Admin note (optional)</label>
                     <textarea id="refund-note-new" rows="3" value={refundNote} hidden={!canCreateRefunds && !canEditRefunds} onChange={e => setRefundNote(e.target.value)} />
                     <div className="adm-row"><span>{order.product_return ? "Return item refund amount" : "Full refund amount"}</span><b>{money(order.product_return ? returnRefundAmount : order.total_amount)}</b></div>
-                    <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving || (refundMethod === "upi" && !refundReference.trim())} hidden={!canCreateRefunds} onClick={createRefund}>
+                    <button type="button" className="adm-btn adm-btn-primary" disabled={refundSaving} hidden={!canCreateRefunds} onClick={createRefund}>
                       {refundSaving ? "Saving…" : "Record refund"}
                     </button>
                   </div>
                 ) : (
-                  <p className="adm-warn">{order.payment_status !== "paid" ? "Refund is available only for orders with Paid payment status." : `Return refund is not available at this stage. Current return status: ${label(order.product_return?.return_status)}. The return must be received at the warehouse and pass inspection first.`}</p>
+                  <p className="adm-warn">{order.payment_status !== "paid" ? "Refund is available only for orders with Paid payment status." : !order.product_return ? "A full manual refund is available only for a paid cancelled order." : "A return refund requires passed inspection, an eligible refund amount and available customer refund details."}</p>
                 )}
               </section>}
             </div>

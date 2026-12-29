@@ -1,8 +1,12 @@
 const express = require("express");
 const crypto = require("crypto");
-const jwt = require("jsonwebtoken");
 const db = require("../db");
 const { requireAdmin, requirePermission, requireAnyPermission } = require("../middleware/adminAuth");
+const { can: adminCan } = require("../services/adminSecurity");
+const { requireCustomer } = require("../middleware/customerAuth");
+const { isRazorpayEnabled } = require("../services/razorpayService");
+const workflow = require("../services/orderWorkflow");
+const returnsFlow = require("../services/returnWorkflow");
 
 const router = express.Router();
 const { sendEmail } = require("../services/emailService");
@@ -33,8 +37,54 @@ function validId(value) {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-function makeOrderNumber() {
-  return `VI${Date.now()}${crypto.randomInt(1000, 9999)}`;
+// The existing unique order_number is also the durable checkout identifier.
+// A repeated request ID for the same customer always returns the same number.
+function makeOrderNumber(customerId, requestId) {
+  const hash = crypto.createHash("sha256")
+    .update(`checkout:v1:${customerId}:${requestId}`)
+    .digest("hex")
+    .slice(0, 28)
+    .toUpperCase();
+  return `VI${hash}`;
+}
+
+function amountInPaise(value) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const match = /^(\d{1,10})(?:\.(\d{1,2}))?$/.exec(String(value).trim());
+  if (!match) return null;
+  return Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0"));
+}
+
+// Check the already committed order before checking current stock or prices.
+// This matters when the first order succeeded but its response was lost.
+async function findCheckoutOrder(connection, customerId, orderNumber, request) {
+  const [orders] = await connection.query(
+    `SELECT id, order_number, address_id, subtotal, shipping_charge, total_amount,
+            shipping_status, quote_response, order_status, payment_method, payment_status
+     FROM orders WHERE order_number = ? AND customer_id = ? LIMIT 1`,
+    [orderNumber, customerId]
+  );
+  if (!orders.length) return null;
+
+  const order = orders[0];
+  const [items] = await connection.query(
+    "SELECT product_id, quantity FROM order_items WHERE order_id = ?",
+    [order.id]
+  );
+  const existingQuantities = new Map();
+  for (const item of items) {
+    const id = Number(item.product_id);
+    existingQuantities.set(id, (existingQuantities.get(id) || 0) + Number(item.quantity));
+  }
+
+  const matches = Number(order.address_id) === request.addressId &&
+    order.payment_method === request.paymentMethod &&
+    amountInPaise(order.total_amount) === request.expectedPaise &&
+    existingQuantities.size === request.quantities.size &&
+    [...request.quantities].every(([id, quantity]) => existingQuantities.get(id) === quantity);
+
+  const { address_id, ...orderSummary } = order;
+  return { matches, order: orderSummary };
 }
 
 function refundEncryptionKey() {
@@ -435,45 +485,28 @@ async function markPendingPaymentCancelled(connection, orderId) {
   );
 }
 
-// ================= CUSTOMER AUTHENTICATION =================
-
-function requireCustomer(req, res, next) {
-  const authorization = req.headers.authorization;
-
-  if (!authorization?.startsWith("Bearer ")) {
-    return res.status(401).json({
-      message: "Please log in to continue"
-    });
-  }
-
-  try {
-    const decoded = jwt.verify(
-      authorization.slice(7),
-      process.env.CUSTOMER_JWT_SECRET
-    );
-
-    if (decoded.type !== "customer" || !Number.isInteger(decoded.id)) {
-      return res.status(401).json({
-        message: "Invalid customer session"
-      });
-    }
-
-    req.customerId = decoded.id;
-    next();
-  } catch {
-    return res.status(401).json({
-      message: "Your session has expired. Please log in again."
-    });
-  }
-}
-
 // ================= CREATE CUSTOMER ORDER =================
 
 router.post("/", requireCustomer, async (req, res) => {
-  const addressId = validId(req.body.address_id);
-  const paymentMethod = String(
-    req.body.payment_method || ""
-  ).toLowerCase();
+  const body = req.body || {};
+  const addressId = validId(body.address_id);
+  const paymentMethod = String(body.payment_method || "").toLowerCase();
+  const requestId = typeof body.checkout_request_id === "string"
+    ? body.checkout_request_id.trim().toLowerCase() : "";
+  const expectedPaise = amountInPaise(body.expected_total);
+
+  if (!/^[a-f0-9]{32}$/.test(requestId)) {
+    return res.status(400).json({
+      message: "A valid checkout request ID is required. Refresh checkout and try again.",
+      code: "INVALID_CHECKOUT_REQUEST"
+    });
+  }
+  if (expectedPaise === null) {
+    return res.status(400).json({
+      message: "A valid expected order total is required.",
+      code: "INVALID_EXPECTED_TOTAL"
+    });
+  }
 
   if (!addressId) {
     return res.status(400).json({
@@ -487,8 +520,8 @@ router.post("/", requireCustomer, async (req, res) => {
     });
   }
 
-  const cartItems = Array.isArray(req.body.items)
-    ? req.body.items
+  const cartItems = Array.isArray(body.items)
+    ? body.items
     : [];
 
   if (!cartItems.length || cartItems.length > 50) {
@@ -500,8 +533,8 @@ router.post("/", requireCustomer, async (req, res) => {
   const quantities = new Map();
 
   for (const item of cartItems) {
-    const id = validId(item.id);
-    const quantity = Number(item.quantity);
+    const id = validId(item?.id);
+    const quantity = Number(item?.quantity);
 
     if (
       !id ||
@@ -514,17 +547,59 @@ router.post("/", requireCustomer, async (req, res) => {
       });
     }
 
-    quantities.set(
-      id,
-      (quantities.get(id) || 0) + quantity
-    );
+    const combined = (quantities.get(id) || 0) + quantity;
+    if (combined > 100) {
+      return res.status(400).json({ message: "Maximum 100 units per product" });
+    }
+    quantities.set(id, combined);
   }
 
+  const orderNumber = makeOrderNumber(req.customerId, requestId);
   let connection;
 
   try {
     connection = await db.getConnection();
     await connection.beginTransaction();
+
+    // Serialize placement requests for this customer across server instances.
+    // The row lock is held until the order and all stock/payment writes commit.
+    const [customerRows] = await connection.query(
+      "SELECT id FROM customers WHERE id = ? AND is_active = 1 LIMIT 1 FOR UPDATE",
+      [req.customerId]
+    );
+
+    if (!customerRows.length) {
+      await connection.rollback();
+      return res.status(401).json({ message: "Customer account is no longer available" });
+    }
+
+    const existing = await findCheckoutOrder(connection, req.customerId, orderNumber, {
+      addressId, paymentMethod, expectedPaise, quantities
+    });
+
+    if (existing) {
+      await connection.rollback();
+      if (!existing.matches) {
+        return res.status(409).json({
+          message: "This checkout request belongs to a different order. Check My Orders.",
+          code: "CHECKOUT_REQUEST_CONFLICT"
+        });
+      }
+      return res.status(200).json({
+        success: true,
+        replayed: true,
+        message: "This order was already placed.",
+        order: existing.order
+      });
+    }
+
+    // Replays are checked first even if online payments have since been disabled.
+    if (paymentMethod === "razorpay" && (!isRazorpayEnabled() || expectedPaise < 100)) {
+      await connection.rollback();
+      return res.status(400).json({
+        message: "Online payment is not available for this order. Select COD if available or contact support."
+      });
+    }
 
     const [addresses] = await connection.query(
       `SELECT id, full_name, mobile, address_line1,
@@ -543,7 +618,7 @@ router.post("/", requireCustomer, async (req, res) => {
       });
     }
 
-    const ids = [...quantities.keys()];
+    const ids = [...quantities.keys()].sort((a, b) => a - b);
     const placeholders = ids.map(() => "?").join(",");
 
     const [products] = await connection.query(
@@ -553,7 +628,7 @@ router.post("/", requireCustomer, async (req, res) => {
               payment_availability
        FROM products
        WHERE id IN (${placeholders}) AND is_published = 1
-       FOR UPDATE`,
+       ORDER BY id FOR UPDATE`,
       ids
     );
 
@@ -654,7 +729,19 @@ router.post("/", requireCustomer, async (req, res) => {
     deliveryTotal = Number(deliveryTotal.toFixed(2));
     const totalAmount = Number((subtotal + deliveryTotal).toFixed(2));
 
-    const orderNumber = makeOrderNumber();
+    if (amountInPaise(totalAmount) !== expectedPaise) {
+      await connection.rollback();
+      return res.status(409).json({
+        code: "ORDER_TOTAL_CHANGED",
+        message: "The final order amount has changed. Review your updated cart before placing the order.",
+        totals: {
+          subtotal,
+          shipping_charge: deliveryTotal,
+          total_amount: totalAmount
+        }
+      });
+    }
+
     const address = addresses[0];
 
     const addressSnapshot = [
@@ -672,10 +759,10 @@ router.post("/", requireCustomer, async (req, res) => {
         (order_number, customer_id, address_id, shipping_address, place_of_supply,
          customer_name_snapshot, customer_mobile_snapshot,
          subtotal, shipping_charge, total_amount,
-         shipping_status, order_status,
+         shipping_status, quote_response, order_status,
          payment_method, payment_status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-               'quoted', 'pending_confirmation', ?, 'pending')`,
+               'quoted', 'approved', 'pending_confirmation', ?, 'pending')`,
       [
         orderNumber,
         req.customerId,
@@ -751,6 +838,8 @@ router.post("/", requireCustomer, async (req, res) => {
     );
 
     await connection.commit();
+    connection.release();
+    connection = null;
 
     await notifyAdmins({
       eventType: "order_placed",
@@ -779,12 +868,17 @@ router.post("/", requireCustomer, async (req, res) => {
     });
 
   } catch (error) {
-    if (connection) await connection.rollback();
+    if (connection) {
+      try { await connection.rollback(); } catch { /* connection may have been lost */ }
+    }
 
-    console.error("Create order error:", error);
+    console.error("Create order error:", error.message);
 
-    return res.status(500).json({
-      message: "Unable to place your order right now"
+    // A lost connection during commit may mean the order was saved.
+    // The client keeps the same request ID and can safely retry.
+    return res.status(503).json({
+      code: "CHECKOUT_CONFIRMATION_PENDING",
+      message: "Order confirmation is temporarily unavailable. Retry the same checkout request to avoid duplicate orders."
     });
 
   } finally {
@@ -875,17 +969,16 @@ router.get("/:id", requireCustomer, async (req, res) => {
               request_type, refund_payment_method,
               admin_note, delivery_staff_id, pickup_assigned_at, requested_at,
               approved_at, picked_up_at, in_transit_at, received_at,
-              inspected_at, inspection_result, inspection_note, completed_at
+              inspected_at, inspection_result, inspection_note, completed_at,
+              replacement_status, replacement_courier, replacement_tracking_number,
+              replacement_dispatch_note, replacement_shipped_at, replacement_delivered_at,
+              replacement_delivery_assigned_at
        FROM product_returns WHERE order_id = ? LIMIT 1`,
       [orderId]
     );
-    const [returnItems] = returnRows.length
-      ? await db.query(
-          `SELECT order_item_id, product_id, product_name, quantity, unit_price
-           FROM product_return_items WHERE return_id = ? ORDER BY id`,
-          [returnRows[0].id]
-        )
-      : [[]];
+    const returnQuote = returnRows.length
+      ? await returnsFlow.loadReturnItems(db, returnRows[0].id, orderId)
+      : { items: [], amount: null };
     const [returnHistory] = returnRows.length
       ? await db.query(
           `SELECT old_status, new_status, actor_type, note, created_at
@@ -944,10 +1037,11 @@ router.get("/:id", requireCustomer, async (req, res) => {
       success: true,
       order: {
         ...orders[0],
+        can_cancel: workflow.canCancelOrder(orders[0]),
         items,
         history,
         refund: refundRows[0] || null,
-        product_return: returnRows.length ? { ...returnRows[0], items: returnItems, history: returnHistory } : null,
+        product_return: returnRows.length ? { ...returnRows[0], items: returnQuote.items, refund_estimate: returnQuote.amount, history: returnHistory } : null,
         cancellation_requests: cancellationRequests
       }
     });
@@ -1034,7 +1128,7 @@ router.post("/:id/return", requireCustomer, async (req, res) => {
     await connection.beginTransaction();
 
     const [orders] = await connection.query(
-      `SELECT id, customer_id, order_status, shipping_status, delivered_at
+      `SELECT id, customer_id, order_status, shipping_status, delivered_at, payment_status, is_replacement
        FROM orders WHERE id = ? FOR UPDATE`,
       [orderId]
     );
@@ -1047,6 +1141,16 @@ router.post("/:id/return", requireCustomer, async (req, res) => {
     if (order.order_status !== "delivered" || order.shipping_status !== "delivered" || !order.delivered_at) {
       await connection.rollback();
       return res.status(409).json({ message: "Only delivered orders can be returned." });
+    }
+
+    if (order.payment_status !== "paid" || Number(order.is_replacement || 0)) {
+      await connection.rollback();
+      return res.status(409).json({ message: "The original order payment must be verified before requesting a return or replacement." });
+    }
+    const [priorRefund] = await connection.query("SELECT id FROM refunds WHERE order_id = ? LIMIT 1", [orderId]);
+    if (priorRefund.length) {
+      await connection.rollback();
+      return res.status(409).json({ message: "A refund record already exists for this order. Contact support." });
     }
 
     const [existing] = await connection.query(
@@ -1122,6 +1226,8 @@ router.post("/:id/return", requireCustomer, async (req, res) => {
 
     await addReturnHistory(connection, created.insertId, null, "requested", "customer", req.customerId, `Customer submitted a ${requestType} request`);
     await connection.commit();
+    connection.release();
+    connection = null;
 
     await notifyAdmins({
       eventType: requestType === "replacement" ? "replacement_requested" : "return_requested",
@@ -1191,11 +1297,7 @@ router.post("/:id/cancel", requireCustomer, async (req, res) => {
       });
     }
 
-    if (
-      ["packing", "ready_to_ship", "shipped", "delivered"]
-        .includes(order.order_status) ||
-      order.packing_started_at
-    ) {
+    if (!workflow.canCancelOrder(order)) {
       await connection.rollback();
 
       return res.status(409).json({
@@ -1301,6 +1403,11 @@ router.get("/admin/all", requireAdmin, requirePermission("orders", "view"), asyn
           o.quote_response,
           o.quote_expires_at,
           o.packing_started_at,
+          o.shipped_at,
+          o.delivery_staff_id,
+          o.is_replacement,
+          COALESCE(ds.is_active, 0) AS delivery_staff_active,
+          ds.full_name AS delivery_staff_name,
           o.cancellation_requested_at,
           o.created_at,
           c.full_name AS customer_name,
@@ -1315,12 +1422,14 @@ router.get("/admin/all", requireAdmin, requirePermission("orders", "view"), asyn
        FROM orders o
        LEFT JOIN customers c
           ON c.id = o.customer_id
+       LEFT JOIN delivery_staff ds
+          ON ds.id = o.delivery_staff_id
        ORDER BY o.id DESC`
     );
 
     return res.json({
       success: true,
-      orders
+      orders: orders.map(order => ({ ...order, ...workflow.adminWorkflow(order) }))
     });
 
   } catch (error) {
@@ -1339,7 +1448,7 @@ router.get("/admin/all", requireAdmin, requirePermission("orders", "view"), asyn
 
 // ================= ADMIN: PRODUCT RETURN MANAGEMENT =================
 router.get("/admin/returns", requireAdmin, requirePermission("returns_replacements", "view"), async (req, res) => {
-  const allowed = ["requested", "under_review", "approved", "rejected", "pickup_pending", "pickup_assigned", "picked_up", "in_transit", "received_at_warehouse", "inspection_pending", "inspection_passed", "inspection_failed", "refund_pending", "refund_processing", "replacement_pending", "completed", "closed", "cancelled"];
+  const allowed = ["requested", "under_review", "approved", "rejected", "pickup_pending", "pickup_assigned", "picked_up", "in_transit", "received_at_warehouse", "inspection_pending", "inspection_passed", "inspection_failed", "refund_pending", "refund_processing", "replacement_pending", "replacement_delivered", "completed", "closed", "cancelled"];
   const status = allowed.includes(String(req.query.status || "")) ? String(req.query.status) : null;
   try {
     const [returns] = await db.query(
@@ -1354,7 +1463,7 @@ router.get("/admin/returns", requireAdmin, requirePermission("returns_replacemen
        ORDER BY pr.requested_at DESC`, status ? [status] : []
     );
     for (const item of returns) {
-      if (item.request_type === "refund" && item.refund_destination_encrypted) {
+      if (item.request_type === "refund" && item.refund_destination_encrypted && returnsFlow.mayViewDestination(req.admin)) {
         try {
           item.refund_destination = decryptRefundDetails(item.refund_destination_encrypted);
         } catch (decryptError) {
@@ -1363,10 +1472,9 @@ router.get("/admin/returns", requireAdmin, requirePermission("returns_replacemen
         }
       }
       delete item.refund_destination_encrypted;
-      const [items] = await db.query(
-        `SELECT product_name, quantity, unit_price FROM product_return_items WHERE return_id = ? ORDER BY id`, [item.id]
-      );
-      item.items = items;
+      const quote = await returnsFlow.loadReturnItems(db, item.id, item.order_id);
+      item.items = quote.items;
+      item.refund_estimate = quote.amount;
     }
     return res.json({ success: true, returns });
   } catch (error) {
@@ -1483,6 +1591,15 @@ router.patch("/admin/returns/:id/assign-replacement", requireAdmin, requirePermi
       return res.status(409).json({ message: "This replacement has already been delivered." });
     }
 
+    if (!item.replacement_delivery_staff_id && item.replacement_status && item.replacement_status !== "packed") {
+      await connection.rollback();
+      return res.status(409).json({ message: "This replacement has already been dispatched through the courier workflow." });
+    }
+    if (String(item.replacement_delivery_staff_id || "") === String(staffId)) {
+      await connection.rollback();
+      return res.json({ success: true, message: "Replacement delivery is already assigned.", replacement_delivery_staff_id: staffId });
+    }
+
     const [staff] = await connection.query(
       "SELECT id, full_name FROM delivery_staff WHERE id = ? AND is_active = 1 LIMIT 1",
       [staffId]
@@ -1549,6 +1666,10 @@ router.patch("/admin/returns/:id/inspection", requireAdmin, requirePermission("r
         [returnId]
       );
 
+      if (!returnItems.length || returnItems.some(row => !Number.isSafeInteger(Number(row.quantity)) || Number(row.quantity) <= 0)) {
+        await connection.rollback();
+        return res.status(409).json({ message: "No valid replacement item quantities. Review this request." });
+      }
       for (const returnItem of returnItems) {
         const [stockUpdate] = await connection.query(
           `UPDATE products
@@ -1571,6 +1692,8 @@ router.patch("/admin/returns/:id/inspection", requireAdmin, requirePermission("r
     await connection.query("UPDATE product_returns SET return_status = ?, inspection_result = ?, inspection_note = ?, inspected_at = NOW(), inspected_by = ?, admin_note = COALESCE(?, admin_note) WHERE id = ?", [nextStatus, result, note, req.admin.id, note, returnId]);
     await addReturnHistory(connection, returnId, item.return_status, nextStatus, "admin", req.admin.id, `Inspection ${result}: ${note}`);
     await connection.commit();
+    connection.release();
+    connection = null;
 
     // A replacement is accepted only after warehouse inspection passes.
     if (result === "passed" && item.request_type === "replacement") {
@@ -1627,23 +1750,18 @@ router.patch("/admin/returns/:id/replacement-tracking", requireAdmin, requirePer
       await connection.rollback();
       return res.status(404).json({ message: "Replacement request not found." });
     }
-    if (item.request_type !== "replacement") {
+    if (!returnsFlow.replacementAllowed(item, status, "admin")) {
       await connection.rollback();
-      return res.status(409).json({ message: "Dispatch tracking is available only for replacement requests." });
+      return res.status(409).json({
+        message: "Replacement must pass inspection and advance one stage at a time. If a delivery partner is assigned, only that partner can advance delivery."
+      });
     }
-    if (["rejected", "cancelled"].includes(item.return_status)) {
+    const previous = String(item.replacement_status || "packed");
+    if (previous === status && item.replacement_courier === courier &&
+        item.replacement_tracking_number === trackingNumber &&
+        String(item.replacement_dispatch_note || "") === dispatchNote) {
       await connection.rollback();
-      return res.status(409).json({ message: "This replacement request is closed and cannot be dispatched." });
-    }
-
-    const previous = String(item.replacement_status || "").toLowerCase();
-    if (previous === "delivered" || item.return_status === "replacement_delivered") {
-      await connection.rollback();
-      return res.status(409).json({ message: "This replacement has already been delivered. Tracking is now read-only." });
-    }
-    if (previous && statusOrder[previous] && statusOrder[status] < statusOrder[previous]) {
-      await connection.rollback();
-      return res.status(409).json({ message: "Replacement dispatch status cannot move backwards." });
+      return res.json({ success: true, message: "Tracking is already up to date.", replacement_status: status });
     }
 
     await connection.query(
@@ -1675,6 +1793,8 @@ router.patch("/admin/returns/:id/replacement-tracking", requireAdmin, requirePer
     );
 
     await connection.commit();
+    connection.release();
+    connection = null;
 
     if (status === "delivered") {
       try {
@@ -1791,9 +1911,11 @@ router.get("/admin/:id", requireAdmin, requireAnyPermission([["orders", "view"],
     const [rows] = await db.query(
       `SELECT o.*, c.full_name AS customer_name,
               c.email AS customer_email,
-              c.mobile AS customer_mobile
+              c.mobile AS customer_mobile,
+              ds.full_name AS delivery_staff_name, COALESCE(ds.is_active, 0) AS delivery_staff_active
        FROM orders o
        LEFT JOIN customers c ON c.id = o.customer_id
+       LEFT JOIN delivery_staff ds ON ds.id = o.delivery_staff_id
        WHERE o.id = ?
        LIMIT 1`,
       [orderId]
@@ -1803,6 +1925,23 @@ router.get("/admin/:id", requireAdmin, requireAnyPermission([["orders", "view"],
       return res.status(404).json({
         message: "Order not found"
       });
+    }
+
+    // Shared order detail is scoped to the administrator's operational role.
+    // A return/COD/refund administrator must not browse unrelated orders by ID.
+    if (!adminCan(req.admin, "orders", "view")) {
+      const [returnScope] = await db.query("SELECT request_type FROM product_returns WHERE order_id = ? LIMIT 1", [orderId]);
+      let refundScope = false;
+      if (adminCan(req.admin, "refunds", "view")) {
+        const [refundRecords] = await db.query("SELECT id FROM refunds WHERE order_id = ? LIMIT 1", [orderId]);
+        refundScope = refundRecords.length > 0 || returnScope[0]?.request_type === "refund" ||
+          (rows[0].order_status === "cancelled" && rows[0].payment_status === "paid");
+      }
+      if (!(adminCan(req.admin, "returns_replacements", "view") && returnScope.length) &&
+          !(adminCan(req.admin, "payments_cod", "view") && rows[0].payment_method === "cod") && !refundScope) {
+        req.auditReason = "permission_denied";
+        return res.status(403).json({ message: "This order is outside your assigned module.", code: "ADMIN_PERMISSION_DENIED" });
+      }
     }
 
     const [codRows] = await db.query(
@@ -1817,6 +1956,14 @@ router.get("/admin/:id", requireAdmin, requireAnyPermission([["orders", "view"],
        LIMIT 1`,
       [orderId]
     );
+
+    // Order staff may see COD collection state for fulfillment, but transaction
+    // references and verification notes require the dedicated payment permission.
+    if (!adminCan(req.admin, "payments_cod", "view")) {
+      for (const row of codRows) {
+        delete row.transaction_reference; delete row.collection_note; delete row.verification_note;
+      }
+    }
 
     const [items] = await db.query(
       `SELECT id AS order_item_id, product_id, product_name, sku,
@@ -1872,7 +2019,7 @@ router.get("/admin/:id", requireAdmin, requireAnyPermission([["orders", "view"],
        LEFT JOIN delivery_staff rds ON rds.id = pr.replacement_delivery_staff_id
        WHERE pr.order_id = ? LIMIT 1`, [orderId]
     );
-    if (returnRows.length && returnRows[0].request_type === "refund" && returnRows[0].refund_destination_encrypted) {
+    if (returnRows.length && returnRows[0].request_type === "refund" && returnRows[0].refund_destination_encrypted && returnsFlow.mayViewDestination(req.admin)) {
       try {
         returnRows[0].refund_destination = decryptRefundDetails(returnRows[0].refund_destination_encrypted);
       } catch (decryptError) {
@@ -1881,9 +2028,9 @@ router.get("/admin/:id", requireAdmin, requireAnyPermission([["orders", "view"],
       }
     }
     if (returnRows.length) delete returnRows[0].refund_destination_encrypted;
-    const [returnItems] = returnRows.length ? await db.query(
-      `SELECT order_item_id, product_id, product_name, quantity, unit_price FROM product_return_items WHERE return_id = ? ORDER BY id`, [returnRows[0].id]
-    ) : [[]];
+    const returnQuote = returnRows.length
+      ? await returnsFlow.loadReturnItems(db, returnRows[0].id, orderId)
+      : { items: [], amount: null };
     const [returnHistory] = returnRows.length ? await db.query(
       `SELECT old_status, new_status, actor_type, actor_id, note, created_at FROM product_return_history WHERE return_id = ? ORDER BY id ASC`, [returnRows[0].id]
     ) : [[]];
@@ -1891,10 +2038,10 @@ router.get("/admin/:id", requireAdmin, requireAnyPermission([["orders", "view"],
     return res.json({
       success: true,
       order: {
-        ...rows[0], items, quotes, history,
+        ...rows[0], ...workflow.adminWorkflow(rows[0]), items, quotes, history,
         cod_collection: codRows[0] || null,
         cancellation_requests: cancellationRequests,
-        product_return: returnRows.length ? { ...returnRows[0], items: returnItems, history: returnHistory } : null
+        product_return: returnRows.length ? { ...returnRows[0], items: returnQuote.items, refund_estimate: returnQuote.amount, history: returnHistory } : null
       }
     });
 
@@ -1960,7 +2107,19 @@ async function reserveInvoiceNumber(connection, date) {
   return `VI/${fy}/${String(sequence).padStart(5, "0")}`;
 }
 
-router.post("/admin/:id/invoice", requireAdmin, requirePermission("orders", "view"), async (req, res) => {
+// Read-only access never creates or modifies an invoice.
+router.get("/admin/:id/invoice", requireAdmin, requirePermission("orders", "view"), async (req,res) => {
+  const orderId=validId(req.params.id);
+  if(!orderId)return res.status(400).json({message:"Invalid order ID"});
+  try{
+    const [rows]=await db.query("SELECT invoice_snapshot FROM tax_invoices WHERE order_id=? LIMIT 1",[orderId]);
+    if(!rows.length)return res.status(404).json({message:"No invoice exists yet. Ask an administrator with Orders Edit permission to generate one."});
+    const invoice=typeof rows[0].invoice_snapshot==="string"?JSON.parse(rows[0].invoice_snapshot):rows[0].invoice_snapshot;
+    return res.json({success:true,invoice});
+  }catch(error){console.error("Read invoice failed:",error.code||error.name);return res.status(500).json({message:"Unable to load invoice."});}
+});
+
+router.post("/admin/:id/invoice", requireAdmin, requirePermission("orders", "edit"), async (req, res) => {
   const orderId = validId(req.params.id);
   if (!orderId) return res.status(400).json({ message: "Invalid order ID" });
   let connection;
@@ -2058,7 +2217,7 @@ router.get("/:id/invoice", requireCustomer, async (req, res) => {
 });
 
 // ================= ADMIN: DELIVERY CHALLAN =================
-router.get("/admin/:id/challan", requireAdmin, requirePermission("orders", "view"), async (req, res) => {
+async function adminChallan(req, res) {
   const orderId = validId(req.params.id);
   if (!orderId) return res.status(400).json({ message: "Invalid order ID" });
 
@@ -2078,11 +2237,12 @@ router.get("/admin/:id/challan", requireAdmin, requirePermission("orders", "view
       await connection.rollback();
       return res.status(409).json({ message: "Delivery challan is available after order confirmation." });
     }
-    await createDeliveryChallan(connection, orderId);
+    if (req.method === "POST") await createDeliveryChallan(connection, orderId);
     const [rows] = await connection.query(
       "SELECT challan_number, challan_snapshot, generated_at FROM delivery_challans WHERE order_id = ? LIMIT 1",
       [orderId]
     );
+    if(!rows.length){await connection.rollback();return res.status(404).json({message:"No challan exists yet. Ask an administrator with Orders Edit permission to generate one."});}
     await connection.commit();
     const row = rows[0];
     return res.json({
@@ -2105,7 +2265,9 @@ router.get("/admin/:id/challan", requireAdmin, requirePermission("orders", "view
   } finally {
     if (connection) connection.release();
   }
-});
+}
+router.get("/admin/:id/challan",requireAdmin,requirePermission("orders","view"),adminChallan);
+router.post("/admin/:id/challan",requireAdmin,requirePermission("orders","edit"),adminChallan);
 
 // Helper to retrieve cancellation requests using the shared pool.
 async function connectionQueryCancellation(orderId) {
@@ -2146,22 +2308,7 @@ router.patch("/admin/:id/status", requireAdmin, requirePermission("orders", "edi
     req.body.tracking_number || ""
   ).trim().slice(0, 150);
 
-  const transitions = {
-    confirmed: [
-      "pending_confirmation",
-      "pending_review"
-    ],
-    processing: ["confirmed"],
-    packing: ["processing"],
-    ready_to_ship: ["packing"],
-    shipped: ["ready_to_ship"],
-    delivered: ["shipped"]
-  };
-
-  const allowedStatuses = [
-    ...Object.keys(transitions),
-    "cancelled"
-  ];
+  const allowedStatuses = workflow.adminStatuses;
 
   if (!orderId) {
     return res.status(400).json({
@@ -2191,32 +2338,33 @@ router.patch("/admin/:id/status", requireAdmin, requirePermission("orders", "edi
       });
     }
 
-    if (
-      order.order_status === "cancelled" ||
-      order.order_status === "delivered"
-    ) {
+    // Same-status retry is harmless; no second history row, challan or email.
+    if (status === order.order_status) {
       await connection.rollback();
+      return res.json({ success: true, message: "Order status is already up to date.", order_status: status });
+    }
 
+    // Check the assigned staff's current activation state at dispatch time.
+    if (order.delivery_staff_id && workflow.requiresStaff(order) && status === "shipped") {
+      const [staff] = await connection.query(
+        "SELECT is_active FROM delivery_staff WHERE id = ? LIMIT 1 FOR UPDATE",
+        [order.delivery_staff_id]
+      );
+      order.delivery_staff_active = staff[0]?.is_active ?? 0;
+    }
+    const permitted = workflow.adminWorkflow(order);
+    if (!permitted.allowed_statuses.includes(status)) {
+      await connection.rollback();
       return res.status(409).json({
-        message: "This order is already in a final state"
+        message: permitted.fulfilment_block_reason ||
+          `Cannot move order from '${order.order_status}' to '${status}'. Follow the order workflow.`,
+        allowed_statuses: permitted.allowed_statuses
       });
     }
 
     const oldStatus = order.order_status;
 
     if (status === "cancelled") {
-      if (
-        ["packing", "ready_to_ship", "shipped", "delivered", "cancelled"]
-          .includes(order.order_status) ||
-        order.packing_started_at
-      ) {
-        await connection.rollback();
-
-        return res.status(409).json({
-          message: "Order cannot be cancelled after packing has started."
-        });
-      }
-
       await restoreOrderStock(connection, orderId);
 
       await connection.query(
@@ -2259,28 +2407,6 @@ router.patch("/admin/:id/status", requireAdmin, requirePermission("orders", "edi
       );
 
     } else {
-      const allowedPrevious = transitions[status];
-
-      if (!allowedPrevious.includes(oldStatus)) {
-        await connection.rollback();
-
-        return res.status(409).json({
-          message: `Cannot move order from '${oldStatus}' to '${status}'. Follow the order workflow.`
-        });
-      }
-
-      if (
-        status === "confirmed" &&
-        order.payment_method === "razorpay" &&
-        order.payment_status !== "paid"
-      ) {
-        await connection.rollback();
-
-        return res.status(409).json({
-          message: "Online payment must be completed before confirming this order."
-        });
-      }
-
       if (status === "packing") {
         await connection.query(
           `UPDATE orders
@@ -2293,7 +2419,7 @@ router.patch("/admin/:id/status", requireAdmin, requirePermission("orders", "edi
       if (status === "shipped") {
         await connection.query(
           `UPDATE orders
-           SET shipped_at = NOW(),
+           SET shipped_at = COALESCE(shipped_at, NOW()),
                shipping_status = 'shipped'
            WHERE id = ?`,
           [orderId]
@@ -2344,24 +2470,26 @@ router.patch("/admin/:id/status", requireAdmin, requirePermission("orders", "edi
     }
 
     await connection.commit();
+    connection.release();
+    connection = null;
 
-    
-await connection.commit();
+    // Notification is best effort after the one successful commit.
+    if (status === "confirmed" || status === "delivered") {
+      try { await sendOrderNotification(orderId, status); }
+      catch (emailError) { console.error("Order notification failed:", emailError.message); }
+    }
+    if (status === "cancelled" && order.payment_status === "paid") {
+      await notifyAdmins({
+        eventType: "payment_refund_required",
+        title: "Cancelled paid order needs refund review",
+        message: `Order ${order.order_number} was cancelled after payment. Review the existing manual refund workflow.`,
+        referenceType: "order",
+        referenceId: orderId,
+        dedupeKey: `paid_cancellation:${orderId}`
+      });
+    }
 
-// Send notification only after the database update succeeds.
-if (oldStatus !== status && (status === "confirmed" || status === "delivered")) {
-  try {
-    await sendOrderNotification(orderId, status);
-  } catch (emailError) {
-    console.error("Order notification failed:", emailError.message);
-  }
-}
-
-return res.json({
-  success: true,
-  message: "Order status updated",
-  order_status: status
-});
+    return res.json({ success: true, message: "Order status updated", order_status: status });
 
 
   } catch (error) {
@@ -2455,11 +2583,7 @@ router.patch("/admin/:id/cancellation", requireAdmin, requirePermission("orders"
     const cancellation = requests[0];
 
     if (action === "approved") {
-      if (
-        ["packing", "ready_to_ship", "shipped", "delivered", "cancelled"]
-          .includes(order.order_status) ||
-        order.packing_started_at
-      ) {
+      if (!workflow.canCancelOrder(order)) {
         await connection.rollback();
 
         return res.status(409).json({

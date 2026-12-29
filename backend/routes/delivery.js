@@ -4,6 +4,9 @@ const jwt = require("jsonwebtoken");
 const QRCode = require("qrcode");
 const db = require("../db");
 const { requireAdmin, requirePermission, requireAnyPermission } = require("../middleware/adminAuth");
+const workflow = require("../services/orderWorkflow");
+const returnsFlow = require("../services/returnWorkflow");
+const { codVerificationMatches } = require("../services/reportReconciliation");
 const {
   requestPasswordReset,
   resetPassword
@@ -56,29 +59,31 @@ function readCookie(req, name) {
   }
 }
 
-function requireDelivery(req, res, next) {
+async function requireDelivery(req, res, next) {
   const token = readCookie(req, "delivery_session");
-
-  if (!token) {
-    return res.status(401).json({ message: "Delivery staff login required" });
-  }
-
+  if (!token) return res.status(401).json({ message: "Delivery staff login required" });
+  let decoded;
   try {
-    const decoded = jwt.verify(
-      token,
-      process.env.DELIVERY_JWT_SECRET || process.env.JWT_SECRET
-    );
-
-    if (decoded.type !== "delivery" || !decoded.id) {
+    decoded = jwt.verify(token, process.env.DELIVERY_JWT_SECRET || process.env.JWT_SECRET, {
+      algorithms: ["HS256"]
+    });
+    if (decoded.type !== "delivery" || !validId(decoded.id)) {
       return res.status(401).json({ message: "Invalid delivery session" });
     }
-
-    req.deliveryStaff = decoded;
-    next();
   } catch {
-    return res.status(401).json({
-      message: "Delivery session expired. Please log in again."
-    });
+    return res.status(401).json({ message: "Delivery session expired. Please log in again." });
+  }
+  // Existing signed sessions must stop working when an administrator disables staff.
+  try {
+    const [staff] = await db.query(
+      "SELECT id, username FROM delivery_staff WHERE id = ? AND is_active = 1 LIMIT 1", [decoded.id]
+    );
+    if (!staff.length) return res.status(401).json({ message: "Delivery staff account is inactive." });
+    req.deliveryStaff = { id: String(staff[0].id), username: staff[0].username };
+    return next();
+  } catch (error) {
+    console.error("Delivery session check failed:", error.message);
+    return res.status(503).json({ message: "Unable to verify delivery session. Try again." });
   }
 }
 
@@ -243,7 +248,7 @@ router.get("/my-orders", requireDelivery, async (req, res) => {
     const [orders] = await db.query(
   `SELECT o.id, o.order_number, o.shipping_address, o.total_amount,
           o.order_status, o.shipping_status, o.payment_status,
-          o.payment_method, o.delivered_at, o.created_at,
+          o.payment_method, o.delivered_at, o.created_at, o.delivery_staff_id,
           o.delivery_payment_received, o.delivery_payment_note,
           o.is_replacement, o.replacement_for_order_id,
           cc.id AS collection_id, cc.amount AS collection_amount,
@@ -270,7 +275,7 @@ router.get("/my-orders", requireDelivery, async (req, res) => {
   [req.deliveryStaff.id]
 );
 
-    return res.json({ success: true, orders });
+    return res.json({ success: true, orders: orders.map(order => ({ ...order, allowed_delivery_statuses: workflow.staffDeliveryStatuses(order) })) });
   } catch (error) {
     console.error("Delivery orders error:", error);
     return res.status(500).json({
@@ -286,21 +291,7 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
   const paymentReceived = req.body.payment_received;
   const note = String(req.body.note || "").trim().slice(0, 500) || null;
 
-  const transitions = {
-    ready_to_ship: ["shipped"],
-    shipped: ["in_transit", "out_for_delivery", "delivered", "delivery_failed"],
-    in_transit: ["out_for_delivery", "delivered", "delivery_failed"],
-    out_for_delivery: ["delivered", "delivery_failed"],
-    delivery_failed: ["out_for_delivery"]
-  };
-
-  const allowedStatuses = [
-    "shipped",
-    "in_transit",
-    "out_for_delivery",
-    "delivered",
-    "delivery_failed"
-  ];
+  const allowedStatuses = workflow.staffStatuses;
 
   if (!orderId || !allowedStatuses.includes(status)) {
     return res.status(400).json({ message: "Invalid order or delivery status" });
@@ -319,7 +310,7 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
     await connection.beginTransaction();
 
     const [rows] = await connection.query(
-      `SELECT id, delivery_staff_id, payment_method, order_status,
+      `SELECT id, delivery_staff_id, payment_method, payment_status, order_status,
               shipping_status, is_replacement
        FROM orders
        WHERE id = ?
@@ -337,13 +328,19 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
       return res.status(404).json({ message: "Assigned order not found" });
     }
 
-    if (order.payment_method !== "cod" && !Number(order.is_replacement)) {
+    if (!workflow.requiresStaff(order)) {
       await connection.rollback();
       return res.status(409).json({
         message: "This delivery status endpoint is for COD orders and approved replacement orders"
       });
     }
 
+    if (status === order.shipping_status &&
+        order.order_status === workflow.orderStatusForShipping(status)) {
+      await connection.rollback();
+      return res.json({ success: true, message: "Delivery status is already up to date.",
+        shipping_status: status, order_status: order.order_status });
+    }
     if (status === "delivered" && !Number(order.is_replacement) && ![true, false, 0, 1].includes(paymentReceived)) {
       await connection.rollback();
       return res.status(400).json({ message: "Please confirm whether payment was received" });
@@ -353,7 +350,7 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
       return res.status(400).json({ message: "Please enter why payment was not received" });
     }
 
-    if (["cancelled", "delivered"].includes(order.order_status)) {
+    if (workflow.isFinal(order)) {
       await connection.rollback();
       return res.status(409).json({
         message: "This order is already in a final state"
@@ -362,7 +359,7 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
 
     const oldStatus = order.shipping_status;
 
-    if (!transitions[oldStatus]?.includes(status)) {
+    if (!workflow.staffDeliveryStatuses(order).includes(status)) {
       await connection.rollback();
       return res.status(409).json({
         message: `Cannot change delivery status from '${oldStatus}' to '${status}'`
@@ -374,7 +371,8 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
         `UPDATE orders
          SET shipping_status = 'delivered',
              order_status = 'delivered',
-             delivered_at = NOW(),
+             delivered_at = COALESCE(delivered_at, NOW()),
+             shipped_at = COALESCE(shipped_at, NOW()),
              delivery_payment_received = ?,
              delivery_payment_note = ?
          WHERE id = ?`,
@@ -384,18 +382,16 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
       await connection.query(
         `UPDATE orders
          SET shipping_status = ?,
-             shipped_at = CASE
-               WHEN ? = 'shipped' AND shipped_at IS NULL THEN NOW()
-               ELSE shipped_at
-             END
+             order_status = 'shipped',
+             shipped_at = COALESCE(shipped_at, NOW())
          WHERE id = ?`,
-        [status, status, orderId]
+        [status, orderId]
       );
     }
 
     await connection.query(
       `INSERT INTO order_status_history
-       (order_id, old_status, new_status, changed_by, changed_by_id, note)
+       (order_id, old_status, new_status, changed_by_type, changed_by, note)
        VALUES (?, ?, ?, 'delivery', ?, ?)`,
       [
         orderId,
@@ -407,6 +403,8 @@ router.patch("/orders/:id/delivery-status", requireDelivery, async (req, res) =>
     );
 
     await connection.commit();
+    connection.release();
+    connection = null;
 
     await notifyAdmins({
       eventType: status === "delivered" ? "order_delivered" : "delivery_status_updated",
@@ -452,9 +450,10 @@ Thank you.`
     return res.json({
       success: true,
       message: status === "delivered"
-        ? "Order marked delivered. Payment remains subject to admin verification."
+        ? (workflow.isReplacement(order) ? "Replacement marked delivered." : "Order marked delivered. COD collection still requires admin verification.")
         : "Delivery status updated successfully",
-      shipping_status: status
+      shipping_status: status,
+      order_status: workflow.orderStatusForShipping(status)
     });
 
   } catch (error) {
@@ -839,11 +838,6 @@ router.patch("/replacements/:id/status", requireDelivery, async (req, res) => {
   const returnId = validId(req.params.id);
   const nextStatus = String(req.body.replacement_status || "").trim().toLowerCase();
   const note = String(req.body.note || "").trim().slice(0, 2000) || null;
-  const transitions = {
-    packed: ["shipped"],
-    shipped: ["out_for_delivery"],
-    out_for_delivery: ["delivered"]
-  };
   if (!returnId || !["shipped", "out_for_delivery", "delivered"].includes(nextStatus)) {
     return res.status(400).json({ message: "Select a valid replacement delivery status." });
   }
@@ -862,15 +856,14 @@ router.patch("/replacements/:id/status", requireDelivery, async (req, res) => {
       await connection.rollback();
       return res.status(404).json({ message: "Assigned replacement delivery not found." });
     }
-    if (item.return_status !== "replacement_pending" || item.replacement_status === "delivered") {
+    if (item.replacement_status === nextStatus && item.inspection_result === "passed" &&
+        ["replacement_pending", "replacement_delivered"].includes(item.return_status)) {
       await connection.rollback();
-      return res.status(409).json({ message: "This replacement is not active for delivery." });
+      return res.json({ success: true, message: "Replacement status already updated.", replacement_status: nextStatus });
     }
-    if (!transitions[String(item.replacement_status || "packed")]?.includes(nextStatus)) {
+    if (!returnsFlow.replacementAllowed(item, nextStatus, "delivery")) {
       await connection.rollback();
-      return res.status(409).json({
-        message: `Cannot change replacement status from '${item.replacement_status || "packed"}' to '${nextStatus}'.`
-      });
+      return res.status(409).json({ message: "Replacement must pass inspection and follow delivery stages in order." });
     }
 
     await connection.query(
@@ -902,6 +895,8 @@ router.patch("/replacements/:id/status", requireDelivery, async (req, res) => {
     );
     
 await connection.commit();
+connection.release();
+connection = null;
 
 await notifyAdmins({
   eventType: nextStatus === "delivered" ? "replacement_delivered" : "replacement_delivery_status",
@@ -982,6 +977,10 @@ router.patch("/returns/:id/status", requireDelivery, async (req, res) => {
     if (!item || String(item.delivery_staff_id) !== String(req.deliveryStaff.id)) {
       await connection.rollback();
       return res.status(404).json({ message: "Assigned return pickup not found" });
+    }
+    if (item.return_status === nextStatus) {
+      await connection.rollback();
+      return res.json({ success: true, return_status: nextStatus, message: "Pickup status already updated." });
     }
     if (!transitions[item.return_status]?.includes(nextStatus)) {
       await connection.rollback();
@@ -1221,7 +1220,7 @@ router.patch("/admin/orders/:id/assign", requireAdmin, requirePermission("orders
 
     const [orders] = await connection.query(
       `SELECT id, order_number, customer_id, shipping_address, total_amount,
-              payment_method, order_status, shipping_status, is_replacement,
+              payment_method, order_status, shipping_status, shipped_at, is_replacement,
               delivery_staff_id
        FROM orders
        WHERE id = ?
@@ -1239,8 +1238,7 @@ router.patch("/admin/orders/:id/assign", requireAdmin, requirePermission("orders
     const order = orders[0];
 
     if (
-      order.payment_method !== "cod" &&
-      !Number(order.is_replacement)
+      !workflow.requiresStaff(order)
     ) {
       await connection.rollback();
       return res.status(409).json({
@@ -1248,15 +1246,22 @@ router.patch("/admin/orders/:id/assign", requireAdmin, requirePermission("orders
       });
     }
 
-    // Prevent reassignment or removal after delivery or cancellation.
-    if (
-      ["cancelled", "delivered"].includes(order.order_status) ||
-      order.shipping_status === "delivered"
-    ) {
+    if (workflow.isFinal(order)) {
       await connection.rollback();
       return res.status(409).json({
         message: "This order has already been delivered or cancelled. Delivery assignment cannot be changed."
       });
+    }
+
+    // Prevent orphaning an in-flight order. An administrator can still reassign
+    // to another active staff member, for example after a failed delivery.
+    if (!staffId && workflow.dispatched(order)) {
+      await connection.rollback();
+      return res.status(409).json({ message: "A dispatched order must remain assigned to an active staff member." });
+    }
+    if (String(order.delivery_staff_id || "") === String(staffId || "")) {
+      await connection.rollback();
+      return res.json({ success: true, delivery_staff_id: staffId, assignment_email_sent: false });
     }
 
     let assignedStaff = null;
@@ -1266,7 +1271,7 @@ router.patch("/admin/orders/:id/assign", requireAdmin, requirePermission("orders
         `SELECT id, full_name, email, mobile
          FROM delivery_staff
          WHERE id = ? AND is_active = 1
-         LIMIT 1`,
+         LIMIT 1 FOR UPDATE`,
         [staffId]
       );
 
@@ -1290,6 +1295,8 @@ router.patch("/admin/orders/:id/assign", requireAdmin, requirePermission("orders
     );
 
     await connection.commit();
+    connection.release();
+    connection = null;
 
     // Email is sent after the assignment is committed. SMTP failure must not
     // undo a valid assignment or make the admin repeat the operation.
@@ -1394,6 +1401,11 @@ async function reviewCollection(req, res, action) {
     connection = await db.getConnection();
     await connection.beginTransaction();
 
+    // Lock order first, consistent with COD submission and refund workflows.
+    const [ids] = await connection.query("SELECT order_id FROM cod_collections WHERE id = ?", [collectionId]);
+    if (!ids.length) { await connection.rollback(); return res.status(404).json({ message: "Collection record not found" }); }
+    await connection.query("SELECT id FROM orders WHERE id = ? FOR UPDATE", [ids[0].order_id]);
+
     const [rows] = await connection.query(
       `SELECT cc.*, o.payment_method, o.payment_status, o.total_amount,
               o.order_status, o.shipping_status,
@@ -1423,7 +1435,8 @@ async function reviewCollection(req, res, action) {
     }
 
     if (action === "verified") {
-      const expected = Number(item.total_amount);
+      const expected = returnsFlow.paise(item.total_amount);
+      const collected = returnsFlow.paise(item.amount);
 
       if (
         item.payment_method !== "cod" ||
@@ -1433,7 +1446,9 @@ async function reviewCollection(req, res, action) {
         Number(item.delivery_payment_received) !== 1 ||
         String(item.delivery_staff_id) !==
           String(item.current_delivery_staff_id) ||
-        Math.abs(Number(item.amount) - expected) > 0.009
+        expected === null || expected <= 0 || collected !== expected ||
+        !["cash", "upi"].includes(item.collection_method) ||
+        (item.collection_method === "upi" && !String(item.transaction_reference || "").trim())
       ) {
         await connection.rollback();
 
@@ -1443,34 +1458,41 @@ async function reviewCollection(req, res, action) {
         });
       }
 
-      // 1. Update the order payment status.
-      const [orderPaymentUpdate] = await connection.query(
-        `UPDATE orders
-         SET payment_status = 'paid'
-         WHERE id = ? AND payment_status = 'pending'`,
+      // Reject legacy duplicates or amount mismatches before any status changes.
+      const [activeCollections] = await connection.query(
+        `SELECT id FROM cod_collections
+         WHERE order_id = ? AND collection_status IN ('submitted', 'verified') FOR UPDATE`,
         [item.order_id]
       );
-
-      if (orderPaymentUpdate.affectedRows !== 1) {
-        throw new Error("Unable to update order payment status");
-      }
-
-      // 2. Require exactly one pending COD payment record before updating it.
       const [pendingPayments] = await connection.query(
-        `SELECT id
-         FROM payments
-         WHERE order_id = ?
-           AND payment_method = 'cod'
-           AND payment_status = 'pending'
-         FOR UPDATE`,
+        `SELECT id, amount, payment_method, payment_status FROM payments WHERE order_id = ? FOR UPDATE`,
         [item.order_id]
       );
-
-      if (pendingPayments.length !== 1) {
-        throw new Error(
-          `Expected one pending COD payment record, found ${pendingPayments.length}`
-        );
+      if (!codVerificationMatches(expected, item.id, activeCollections, pendingPayments)) {
+        await connection.rollback();
+        return res.status(409).json({
+          message: "COD reconciliation mismatch: expected exactly one matching pending payment and collection. Review the order and payment records before verifying."
+        });
       }
+
+      if (item.collection_method === "upi") {
+        const [reused] = await connection.query(
+          `SELECT id FROM cod_collections WHERE collection_method = 'upi' AND collection_status = 'verified'
+             AND transaction_reference = ? AND id <> ? LIMIT 1 FOR UPDATE`,
+          [String(item.transaction_reference).trim(), collectionId]
+        );
+        if (reused.length) {
+          await connection.rollback();
+          return res.status(409).json({ message: "This UPI reference has already been verified on another COD collection. Review the actual bank credit." });
+        }
+      }
+
+      // Update both matching records within the same transaction.
+      const [orderPaymentUpdate] = await connection.query(
+        `UPDATE orders SET payment_status = 'paid' WHERE id = ? AND payment_status = 'pending'`,
+        [item.order_id]
+      );
+      if (orderPaymentUpdate.affectedRows !== 1) throw new Error("Unable to update order payment status");
 
       const [paymentUpdate] = await connection.query(
         `UPDATE payments
@@ -1567,7 +1589,7 @@ router.patch("/admin/collections/:id/reject", requireAdmin, requirePermission("p
 // ================= ADMIN MANUAL REFUNDS =================
 
 // Load the refund record for an order.
-router.get("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds", "view"), async (req, res) => {
+router.get("/admin/orders/:id/refund", requireAdmin, requireAnyPermission([["refunds", "view"], ["refunds", "create"], ["refunds", "edit"]]), async (req, res) => {
   const orderId = validId(req.params.id);
 
   if (!orderId) {
@@ -1606,12 +1628,6 @@ router.post("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds
     });
   }
 
-  if (method === "upi" && !reference) {
-    return res.status(400).json({
-      message: "Enter the UPI transaction reference"
-    });
-  }
-
   let connection;
 
   try {
@@ -1619,7 +1635,7 @@ router.post("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds
     await connection.beginTransaction();
 
     const [orders] = await connection.query(
-      `SELECT id, total_amount, payment_status
+      `SELECT id, total_amount, payment_status, order_status
        FROM orders WHERE id = ? FOR UPDATE`,
       [orderId]
     );
@@ -1636,29 +1652,30 @@ router.post("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds
     }
 
     const [returnRows] = await connection.query(
-      "SELECT id, return_status, inspection_result, refund_payment_method FROM product_returns WHERE order_id = ? LIMIT 1 FOR UPDATE",
+      "SELECT id, request_type, return_status, inspection_result, refund_payment_method, refund_destination_encrypted FROM product_returns WHERE order_id = ? LIMIT 1 FOR UPDATE",
       [orderId]
     );
+    const returnRecord = returnRows[0] || null;
+    if (!returnsFlow.validRefundOrder(order, returnRecord)) {
+      await connection.rollback();
+      return res.status(409).json({ message: "A refund requires a paid cancelled order or an inspected, approved product return." });
+    }
     let returnAmount = null;
-    if (returnRows.length) {
-      const returnRecord = returnRows[0];
-      if (!["upi", "bank_transfer"].includes(returnRecord.refund_payment_method)) {
+    if (returnRecord) {
+      if (!returnsFlow.validRefundDestination(returnRecord.refund_destination_encrypted, returnRecord.refund_payment_method)) {
         await connection.rollback();
-        return res.status(409).json({ message: "Customer refund destination details are missing. Do not create the refund until valid UPI or bank details are provided." });
+        return res.status(409).json({ message: "Customer refund destination is missing or cannot be decrypted and validated. Contact support before processing." });
       }
       if (method !== returnRecord.refund_payment_method) {
         await connection.rollback();
-        return res.status(409).json({ message: `Use the customer's selected ${returnRecord.refund_payment_method === "upi" ? "UPI" : "bank transfer"} refund method.` });
+        return res.status(409).json({ message: "Use the customer's selected refund method." });
       }
-      if (returnRecord.return_status !== "refund_pending" || returnRecord.inspection_result !== "passed") {
+      const quote = await returnsFlow.loadReturnItems(connection, returnRecord.id, orderId);
+      returnAmount = returnsFlow.paise(quote.amount);
+      if (returnAmount === null || returnAmount <= 0) {
         await connection.rollback();
-        return res.status(409).json({ message: "A product return can be refunded only after warehouse receipt and a passed inspection" });
+        return res.status(409).json({ message: "Cannot calculate the returned items from the original order. Review the order." });
       }
-      const [returnTotals] = await connection.query(
-        `SELECT COALESCE(SUM(unit_price * quantity), 0) AS amount
-         FROM product_return_items WHERE return_id = ?`, [returnRecord.id]
-      );
-      returnAmount = Number(returnTotals[0]?.amount || 0);
     }
 
     const [existing] = await connection.query(
@@ -1674,20 +1691,23 @@ router.post("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds
       `SELECT id, amount
        FROM payments
        WHERE order_id = ? AND payment_status = 'paid'
-       ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+       ORDER BY id DESC LIMIT 2 FOR UPDATE`,
       [orderId]
     );
-    if (!payments.length) {
+    if (payments.length !== 1) {
       await connection.rollback();
       return res.status(409).json({
-        message: "No paid payment record was found for this order"
+        message: "Expected exactly one paid payment record for this order. Review the order payments."
       });
     }
 
-    const amount = returnRows.length ? returnAmount : Number(order.total_amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    const paidPaise = returnsFlow.paise(payments[0].amount);
+    const orderPaise = returnsFlow.paise(order.total_amount);
+    const amount = returnRecord ? returnAmount : orderPaise;
+    if (paidPaise === null || paidPaise !== orderPaise || amount === null ||
+        amount <= 0 || amount > paidPaise) {
       await connection.rollback();
-      return res.status(409).json({ message: "Invalid order total; refund cannot be created" });
+      return res.status(409).json({ message: "Refund amount does not match the verified payment. Review the payment record." });
     }
 
     const [result] = await connection.query(
@@ -1695,7 +1715,7 @@ router.post("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds
        (order_id, payment_id, refund_amount, refund_method,
         transaction_reference, refund_status, initiated_by, admin_note)
        VALUES (?, ?, ?, ?, ?, 'processing', ?, ?)`,
-      [orderId, payments[0].id, amount.toFixed(2), method, reference, req.admin.id, note]
+      [orderId, payments[0].id, returnsFlow.rupees(amount), method, reference, req.admin.id, note]
     );
     if (returnRows.length) {
       await connection.query("UPDATE product_returns SET return_status = 'refund_processing' WHERE id = ?", [returnRows[0].id]);
@@ -1720,8 +1740,26 @@ router.post("/admin/orders/:id/refund", requireAdmin, requirePermission("refunds
   }
 });
 
-// Confirm that money has actually been returned, or mark the attempt failed.
-// Allow an admin to retry a refund after a failed payment transfer.
+// Read the order ID, then lock the order before the refund record, consistent
+// with refund creation and online payment reconciliation.
+async function lockRefundContext(connection, refundId) {
+  const [ids] = await connection.query("SELECT order_id FROM refunds WHERE id = ? LIMIT 1", [refundId]);
+  if (!ids.length) return null;
+  const orderId = ids[0].order_id;
+  const [orders] = await connection.query(
+    "SELECT id, order_status, total_amount, payment_status FROM orders WHERE id = ? FOR UPDATE", [orderId]
+  );
+  const [refunds] = await connection.query(
+    "SELECT * FROM refunds WHERE id = ? AND order_id = ? FOR UPDATE", [refundId, orderId]
+  );
+  if (!orders.length || !refunds.length) return null;
+  const [items] = await connection.query(
+    "SELECT id, request_type, return_status, inspection_result FROM product_returns WHERE order_id = ? LIMIT 1 FOR UPDATE",
+    [orderId]
+  );
+  return { order: orders[0], refund: refunds[0], item: items[0] || null };
+}
+
 router.patch("/admin/refunds/:id/retry", requireAdmin, requirePermission("refunds", "edit"), async (req, res) => {
   const refundId = validId(req.params.id);
   const reference = String(req.body.transaction_reference || "").trim().slice(0, 150) || null;
@@ -1731,25 +1769,30 @@ router.patch("/admin/refunds/:id/retry", requireAdmin, requirePermission("refund
   try {
     connection = await db.getConnection();
     await connection.beginTransaction();
-    const [rows] = await connection.query(
-      `SELECT r.*, pr.id AS return_id, pr.return_status
-       FROM refunds r LEFT JOIN product_returns pr ON pr.order_id = r.order_id
-       WHERE r.id = ? FOR UPDATE`, [refundId]
-    );
-    const refund = rows[0];
-    if (!refund) { await connection.rollback(); return res.status(404).json({ message: "Refund record not found" }); }
-    if (refund.refund_status !== "failed") { await connection.rollback(); return res.status(409).json({ message: "Only failed refunds can be retried" }); }
-    if (refund.return_id && refund.return_status !== "refund_pending") { await connection.rollback(); return res.status(409).json({ message: "The return is not in Refund Pending status" }); }
+    const ctx = await lockRefundContext(connection, refundId);
+    if (!ctx) { await connection.rollback(); return res.status(404).json({ message: "Refund record not found" }); }
+    const { order, refund, item } = ctx;
+    if (refund.refund_status !== "failed" || !returnsFlow.validRefundOrder(order, item)) {
+      await connection.rollback();
+      return res.status(409).json({ message: "Only eligible failed refunds can be retried." });
+    }
+    if (reference && reference === refund.transaction_reference) {
+      await connection.rollback();
+      return res.status(400).json({ message: "Use a new transfer reference, not the failed attempt's reference." });
+    }
+    // Clear the failed transfer reference. Record the actual new transfer
+    // reference on completion; this route does not transfer money.
     await connection.query(
-      `UPDATE refunds SET refund_status = 'processing', transaction_reference = COALESCE(?, transaction_reference), admin_note = COALESCE(?, admin_note), initiated_at = NOW(), completed_at = NULL WHERE id = ? AND refund_status = 'failed'`,
+      `UPDATE refunds SET refund_status = 'processing', transaction_reference = ?, admin_note = COALESCE(?, admin_note),
+          initiated_at = NOW(), completed_at = NULL WHERE id = ? AND refund_status = 'failed'`,
       [reference, note, refundId]
     );
-    if (refund.return_id) {
-      await connection.query("UPDATE product_returns SET return_status = 'refund_processing' WHERE id = ?", [refund.return_id]);
-      await addReturnHistory(connection, refund.return_id, "refund_pending", "refund_processing", "admin", req.admin.id, "Refund retry started");
+    if (item) {
+      await connection.query("UPDATE product_returns SET return_status = 'refund_processing' WHERE id = ?", [item.id]);
+      await addReturnHistory(connection, item.id, "refund_pending", "refund_processing", "admin", req.admin.id, "Manual refund retry started");
     }
     await connection.commit();
-    return res.json({ success: true, message: "Refund retry marked as processing" });
+    return res.json({ success: true, message: "Refund retry marked as processing. No money has been transferred by this system." });
   } catch (error) {
     if (connection) await connection.rollback();
     console.error("Retry refund error:", error);
@@ -1761,127 +1804,114 @@ router.patch("/admin/refunds/:id/status", requireAdmin, requirePermission("refun
   const refundId = validId(req.params.id);
   const status = String(req.body.refund_status || "").toLowerCase();
   const note = String(req.body.admin_note || "").trim().slice(0, 2000) || null;
+  const reference = String(req.body.transaction_reference || "").trim().slice(0, 150) || null;
 
   if (!refundId || !["refunded", "failed"].includes(status)) {
     return res.status(400).json({ message: "Invalid refund ID or status" });
+  }
+  if (status === "failed" && !note) {
+    return res.status(400).json({ message: "Enter the reason the manual refund attempt failed." });
   }
 
   let connection;
   try {
     connection = await db.getConnection();
     await connection.beginTransaction();
-
-    const [rows] = await connection.query(
-      `SELECT r.*, o.payment_status AS order_payment_status
-       FROM refunds r
-       INNER JOIN orders o ON o.id = r.order_id
-       WHERE r.id = ? FOR UPDATE`,
-      [refundId]
-    );
-    const refund = rows[0];
-
-    if (!refund) {
+    const ctx = await lockRefundContext(connection, refundId);
+    if (!ctx) { await connection.rollback(); return res.status(404).json({ message: "Refund record not found" }); }
+    const { order, refund, item } = ctx;
+    if (refund.refund_status === status) {
       await connection.rollback();
-      return res.status(404).json({ message: "Refund record not found" });
+      return res.json({ success: true, message: "Refund status is already up to date." });
     }
-    if (refund.refund_status !== "processing") {
+    if (refund.refund_status !== "processing" || order.payment_status !== "paid" ||
+        (item ? order.order_status !== "delivered" || item.request_type !== "refund" ||
+          item.inspection_result !== "passed" || item.return_status !== "refund_processing"
+          : order.order_status !== "cancelled")) {
       await connection.rollback();
-      return res.status(409).json({ message: "This refund has already been reviewed" });
+      return res.status(409).json({ message: "This refund is not eligible for review in its current state." });
     }
 
-    const [returnRows] = await connection.query("SELECT id, return_status FROM product_returns WHERE order_id = ? LIMIT 1 FOR UPDATE", [refund.order_id]);
-    const isProductReturn = returnRows.length > 0;
-
+    const actualReference = reference || refund.transaction_reference || null;
+    let fullRefund = false;
     if (status === "refunded") {
-      if (refund.order_payment_status !== "paid") {
+      if (!actualReference) {
         await connection.rollback();
-        return res.status(409).json({ message: "Order payment is not in paid status" });
+        return res.status(400).json({ message: "Enter the confirmed bank/UPI transfer reference after verifying the money was returned." });
       }
-
-      const [paymentRows] = await connection.query("SELECT amount FROM payments WHERE id = ? AND order_id = ? LIMIT 1 FOR UPDATE", [refund.payment_id, refund.order_id]);
-      const isFullRefund = !isProductReturn || Number(refund.refund_amount) >= Number(paymentRows[0]?.amount || 0) - 0.009;
-      if (isFullRefund) {
+      const [payments] = await connection.query(
+        "SELECT amount, payment_status FROM payments WHERE id = ? AND order_id = ? LIMIT 1 FOR UPDATE",
+        [refund.payment_id, refund.order_id]
+      );
+      const paid = returnsFlow.paise(payments[0]?.amount);
+      const refunded = returnsFlow.paise(refund.refund_amount);
+      const expected = item
+        ? returnsFlow.paise((await returnsFlow.loadReturnItems(connection, item.id, order.id)).amount)
+        : returnsFlow.paise(order.total_amount);
+      if (paid === null || paid !== returnsFlow.paise(order.total_amount) || refunded === null ||
+          refunded <= 0 || refunded > paid || refunded !== expected || payments[0]?.payment_status !== "paid") {
+        await connection.rollback();
+        return res.status(409).json({ message: "Refund amount or original payment does not match the order. Review the record before confirming." });
+      }
+      fullRefund = refunded === paid;
+      if (fullRefund) {
         const [orderUpdate] = await connection.query(
-          `UPDATE orders SET payment_status = 'refunded' WHERE id = ? AND payment_status = 'paid'`, [refund.order_id]
+          "UPDATE orders SET payment_status = 'refunded' WHERE id = ? AND payment_status = 'paid'", [order.id]
         );
-        if (orderUpdate.affectedRows !== 1) throw new Error("Order payment status was not updated");
         const [paymentUpdate] = await connection.query(
-          `UPDATE payments SET payment_status = 'refunded' WHERE id = ? AND order_id = ? AND payment_status = 'paid'`,
-          [refund.payment_id, refund.order_id]
+          "UPDATE payments SET payment_status = 'refunded' WHERE id = ? AND order_id = ? AND payment_status = 'paid'",
+          [refund.payment_id, order.id]
         );
-        if (paymentUpdate.affectedRows !== 1) throw new Error("Associated payment record was not updated");
+        if (orderUpdate.affectedRows !== 1 || paymentUpdate.affectedRows !== 1) throw new Error("Payment status update failed");
       }
     }
 
-    const [refundUpdate] = await connection.query(
-      `UPDATE refunds
-       SET refund_status = ?,
-           admin_note = COALESCE(?, admin_note),
-           completed_at = NOW()
-       WHERE id = ? AND refund_status = 'processing'`,
-      [status, note, refundId]
+    const [updated] = await connection.query(
+      `UPDATE refunds SET refund_status = ?, transaction_reference = ?, admin_note = COALESCE(?, admin_note),
+          completed_at = NOW() WHERE id = ? AND refund_status = 'processing'`,
+      [status, actualReference, note, refundId]
     );
-    if (refundUpdate.affectedRows !== 1) {
-      throw new Error("Refund record was not updated");
-    }
-    if (isProductReturn) {
-      const nextReturnStatus = status === "refunded" ? "completed" : "refund_pending";
-      await connection.query("UPDATE product_returns SET return_status = ?, completed_at = CASE WHEN ? = 'completed' THEN NOW() ELSE completed_at END WHERE id = ?", [nextReturnStatus, nextReturnStatus, returnRows[0].id]);
-      await addReturnHistory(connection, returnRows[0].id, returnRows[0].return_status, nextReturnStatus, "admin", req.admin.id, status === "refunded" ? "Refund confirmed completed" : "Refund failed; admin review required");
+    if (updated.affectedRows !== 1) throw new Error("Refund status update failed");
+
+    if (item) {
+      const next = status === "refunded" ? "completed" : "refund_pending";
+      await connection.query(
+        "UPDATE product_returns SET return_status = ?, completed_at = CASE WHEN ? = 'completed' THEN NOW() ELSE NULL END WHERE id = ?",
+        [next, next, item.id]
+      );
+      await addReturnHistory(connection, item.id, item.return_status, next, "admin", req.admin.id,
+        status === "refunded" ? "Manual refund confirmed completed" : "Refund failed; admin review required");
     }
 
     await connection.commit();
-
-    if (status === "refunded" && isProductReturn) {
-  try {
-    const [customerRows] = await db.query(
-      `SELECT c.full_name, c.email, o.order_number
-       FROM product_returns pr
-       INNER JOIN orders o ON o.id = pr.order_id
-       LEFT JOIN customers c ON c.id = pr.customer_id
-       WHERE pr.id = ?
-       LIMIT 1`,
-      [returnRows[0].id]
-    );
-
-    const customer = customerRows[0];
-
-    if (customer?.email) {
-      await sendEmail({
-        to: customer.email,
-        subject: `Return Completed - Order ${customer.order_number}`,
-        text: `Hi ${customer.full_name || "Customer"},
-
-Your return and refund for order ${customer.order_number} have been completed.
-
-Thank you.`,
-      });
+    connection.release();
+    connection = null;
+    if (status === "refunded" && item) {
+      try {
+        const [rows] = await db.query(
+          `SELECT c.full_name, c.email, o.order_number
+           FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ? LIMIT 1`, [order.id]
+        );
+        const customer = rows[0];
+        if (customer?.email) await sendEmail({
+          to: customer.email,
+          subject: `Return Completed - Order ${customer.order_number}`,
+          text: `Hi ${customer.full_name || "Customer"},\n\nYour manual refund for order ${customer.order_number} has been confirmed completed.\n\nThank you.`
+        });
+      } catch (emailError) { console.error("Return completion email failed:", emailError.message); }
     }
-  } catch (emailError) {
-    console.error("Return completion email failed:", emailError.message);
-  }
-}
     return res.json({
       success: true,
       message: status === "refunded"
-        ? "Refund marked completed. Order and payment statuses updated."
+        ? (fullRefund ? "Full refund marked completed. Payment status is Refunded." : "Partial refund marked completed. Original payment remains Paid.")
         : "Refund marked failed. Order payment remains paid."
     });
   } catch (error) {
     if (connection) await connection.rollback();
     console.error("Update refund status error:", error);
     return res.status(500).json({ message: "Unable to update refund status" });
-  } finally {
-    if (connection) connection.release();
-  }
+  } finally { if (connection) connection.release(); }
 });
-
-
-
-
-
-
-
 
 // Delivery staff forgot password
 router.post("/forgot-password", async (req, res) => {

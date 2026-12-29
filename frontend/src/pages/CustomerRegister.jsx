@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { User, Mail, Phone, Lock, UserPlus, AlertCircle } from "lucide-react";
 import Navbar from "../components/Navbar";
-import { customerApiRequest } from "../services/customerApi";
+import { customerApiRequest, getCustomerRedirect } from "../services/customerApi";
 
 const css = `
 .customer-auth-page {
@@ -385,6 +385,9 @@ const MOBILE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 
 export default function CustomerRegister() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirect = getCustomerRedirect(searchParams.get("redirect"));
+  const loginPath = redirect === "/" ? "/login" : `/login?redirect=${encodeURIComponent(redirect)}`;
 
   const [form, setForm] = useState({
     full_name: "",
@@ -415,6 +418,8 @@ export default function CustomerRegister() {
 
     if (!form.full_name.trim()) {
       errors.full_name = "Please enter your full name.";
+    } else if (form.full_name.trim().length > 150) {
+      errors.full_name = "Name cannot exceed 150 characters.";
     }
 
     if (!email) {
@@ -425,14 +430,16 @@ export default function CustomerRegister() {
       errors.email = "Email address is too long (maximum 190 characters).";
     }
 
-    if (mobile && !MOBILE_REGEX.test(mobile)) {
-      errors.mobile = "Enter a valid mobile number (7 to 20 digits).";
+    if (mobile && (!MOBILE_REGEX.test(mobile) || mobile.replace(/\D/g, "").length < 7)) {
+      errors.mobile = "Enter a valid mobile number with at least 7 digits.";
     }
 
     if (!form.password) {
       errors.password = "Please create a password.";
     } else if (form.password.length < 8) {
       errors.password = `Password must be at least 8 characters (you have ${form.password.length}).`;
+    } else if (new TextEncoder().encode(form.password).length > 72) {
+      errors.password = "Password cannot exceed 72 bytes.";
     }
 
     if (!form.confirm_password) {
@@ -472,8 +479,12 @@ export default function CustomerRegister() {
       });
 
       // Send the user to the login page after successful registration
-      navigate("/customerlogin", {
-        state: { message: "Account created successfully. Please log in." }
+      navigate(loginPath, {
+        replace: true,
+        state: {
+          message: "Account created successfully. Please log in.",
+          email: form.email.trim().toLowerCase()
+        }
       });
     } catch (err) {
       const message = err.message || "Unable to create account. Please try again.";
@@ -624,7 +635,7 @@ export default function CustomerRegister() {
           </form>
 
           <p className="customer-auth-footer">
-            Already have an account? <Link to="/customerlogin">Login</Link>
+            Already have an account? <Link to={loginPath}>Login</Link>
           </p>
         </section>
       </main>

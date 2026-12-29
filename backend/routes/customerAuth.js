@@ -3,6 +3,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const db = require("../db");
+const { requireCustomer } = require("../middleware/customerAuth");
 
 const router = express.Router();
 
@@ -120,9 +121,12 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    if (normalizedMobile && normalizedMobile.length > 20) {
+    if (normalizedMobile && (
+      !/^[0-9+\-\s()]{7,20}$/.test(normalizedMobile) ||
+      normalizedMobile.replace(/\D/g, "").length < 7
+    )) {
       return res.status(400).json({
-        message: "Mobile number cannot exceed 20 characters"
+        message: "Please enter a valid mobile number"
       });
     }
 
@@ -239,15 +243,21 @@ router.post("/register", async (req, res) => {
 
 router.post("/login", async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
 
-    if (!email?.trim() || !password) {
+    if (typeof email !== "string" || !email.trim() ||
+        typeof password !== "string" || !password) {
       return res.status(400).json({
         message: "Email and password are required"
       });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail.length > 190 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
+        Buffer.byteLength(password, "utf8") > 72) {
+      return res.status(400).json({ message: "Invalid email or password format" });
+    }
 
     const [rows] = await db.query(
       `SELECT id, full_name, email, mobile,
@@ -260,7 +270,7 @@ router.post("/login", async (req, res) => {
 
     if (
       rows.length === 0 ||
-      !rows[0].is_active ||
+      Number(rows[0].is_active) !== 1 ||
       !(await bcrypt.compare(password, rows[0].password_hash))
     ) {
       return res.status(401).json({
@@ -311,44 +321,20 @@ router.post("/login", async (req, res) => {
 });
 
 
-// ========================================
-// CUSTOMER AUTHENTICATION MIDDLEWARE
-// ========================================
+// ================= CUSTOMER LOGOUT =================
+// JWT authentication is stateless; the browser deletes its bearer token.
+// The route records the logout without changing other customer sessions.
+router.post("/logout", requireCustomer, async (req, res) => {
+  await writeCustomerAudit({
+    customerId: req.customerId,
+    customerName: req.customer.full_name,
+    action: "logged_out",
+    description: "Customer logged out",
+    metadata: { source: "customer_logout" }
+  });
 
-function requireCustomer(req, res, next) {
-  const authorization = req.headers.authorization;
-
-  if (!authorization?.startsWith("Bearer ")) {
-    return res.status(401).json({
-      message: "Customer authentication required"
-    });
-  }
-
-  try {
-    const token = authorization.split(" ")[1];
-
-    const decoded = jwt.verify(token, CUSTOMER_SECRET);
-
-    if (
-      decoded.type !== "customer" ||
-      !Number.isInteger(decoded.id)
-    ) {
-      return res.status(401).json({
-        message: "Invalid customer token"
-      });
-    }
-
-    req.customerId = decoded.id;
-
-    next();
-
-  } catch (error) {
-    return res.status(401).json({
-      message: "Invalid or expired customer session"
-    });
-  }
-}
-
+  return res.json({ success: true, message: "Customer logged out" });
+});
 
 // ========================================
 // GET CUSTOMER PROFILE
@@ -366,8 +352,9 @@ router.get("/me", requireCustomer, async (req, res) => {
     );
 
     if (rows.length === 0) {
-      return res.status(404).json({
-        message: "Customer account not found"
+      return res.status(401).json({
+        message: "Customer account is no longer available",
+        code: "CUSTOMER_ACCOUNT_INACTIVE"
       });
     }
 
@@ -461,8 +448,9 @@ router.put("/me", requireCustomer, async (req, res) => {
     );
 
     if (rows.length === 0) {
-      return res.status(404).json({
-        message: "Customer account not found"
+      return res.status(401).json({
+        message: "Customer account is no longer available",
+        code: "CUSTOMER_ACCOUNT_INACTIVE"
       });
     }
 
@@ -1038,7 +1026,6 @@ router.post("/reset-password", async (req, res) => {
 });
 
 module.exports = router;
-
 
 
 

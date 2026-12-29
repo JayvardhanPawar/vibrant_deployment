@@ -530,14 +530,6 @@ const money = v =>
     maximumFractionDigits: 2
   })}`;
 
-const nextStatuses = {
-  ready_to_ship: ["shipped"],
-  shipped: ["in_transit", "out_for_delivery", "delivered", "delivery_failed"],
-  in_transit: ["out_for_delivery", "delivered", "delivery_failed"],
-  out_for_delivery: ["delivered", "delivery_failed"],
-  delivery_failed: ["out_for_delivery"]
-};
-
 const statusLabels = {
   ready_to_ship: "Ready to ship",
   shipped: "Shipped",
@@ -636,14 +628,15 @@ export default function DeliveryDashboard() {
   async function updateDeliveryStatus(order) {
     const form = forms[order.id] || {};
     const status = form.nextStatus;
+    const isReplacement = Number(order.is_replacement) === 1;
 
-    if (!status) {
+    if (!status || !(order.allowed_delivery_statuses || []).includes(status)) {
       setError("Please select a delivery status.");
       return;
     }
 
     if (
-      status === "delivered" &&
+      status === "delivered" && !isReplacement &&
       !["yes", "no"].includes(form.paymentReceived)
     ) {
       setError("Please confirm whether payment was received.");
@@ -652,7 +645,7 @@ export default function DeliveryDashboard() {
 
     if (
       (status === "delivery_failed" ||
-        (status === "delivered" && form.paymentReceived === "no")) &&
+        (status === "delivered" && !isReplacement && form.paymentReceived === "no")) &&
       !String(form.statusNote || "").trim()
     ) {
       setError("Please enter a reason or note.");
@@ -670,7 +663,7 @@ export default function DeliveryDashboard() {
           body: JSON.stringify({
             shipping_status: status,
             payment_received:
-              status === "delivered"
+              status === "delivered" && !isReplacement
                 ? form.paymentReceived === "yes"
                 : undefined,
             note: form.statusNote || ""
@@ -1116,17 +1109,18 @@ export default function DeliveryDashboard() {
         {tab === "orders" && (
           <>
             <h2 className="dd-title">
-              My assigned COD orders
+              My assigned orders
               <span className="dd-count">{orders.length}</span>
             </h2>
 
             {!orders.length && (
-              <p className="dd-empty">No assigned COD orders found.</p>
+              <p className="dd-empty">No assigned orders found.</p>
             )}
 
             <div className="dd-grid">
               {orders.map(order => {
                 const form = forms[order.id] || {};
+                const isReplacement = Number(order.is_replacement) === 1;
 
                 const delivered =
                   order.order_status === "delivered" &&
@@ -1138,19 +1132,19 @@ export default function DeliveryDashboard() {
                 ].includes(order.collection_status);
 
                 const canCollect =
-                  delivered &&
+                  delivered && !isReplacement && order.payment_method === "cod" &&
                   Number(order.delivery_payment_received) === 1 &&
-                  order.payment_status !== "paid" &&
+                  order.payment_status === "pending" &&
                   !submitted;
 
                 const canGenerateQr =
-                  order.payment_method === "cod" &&
-                  order.payment_status !== "paid" &&
+                  order.payment_method === "cod" && !isReplacement &&
+                  order.payment_status === "pending" &&
                   ["out_for_delivery", "delivered"].includes(order.shipping_status) &&
                   !["submitted", "verified"].includes(order.collection_status);
                 const qr = qrCodes[order.id];
 
-                const available = nextStatuses[order.shipping_status] || [];
+                const available = order.allowed_delivery_statuses || [];
 
                 return (
                   <section key={order.id} className="dd-card">
@@ -1216,7 +1210,7 @@ export default function DeliveryDashboard() {
                           </select>
                         </label>
 
-                        {form.nextStatus === "delivered" && (
+                        {form.nextStatus === "delivered" && !isReplacement && (
                           <label className="dd-field">
                             Was payment received?
                             <select
@@ -1238,7 +1232,7 @@ export default function DeliveryDashboard() {
                         )}
 
                         {(form.nextStatus === "delivery_failed" ||
-                          (form.nextStatus === "delivered" &&
+                          (form.nextStatus === "delivered" && !isReplacement &&
                             form.paymentReceived === "no")) && (
                           <label className="dd-field">
                             Reason / Note
@@ -1280,11 +1274,9 @@ export default function DeliveryDashboard() {
 
                         <div className="dd-rows">
                           <div className="dd-row">
-                            <span>Payment received by staff</span>
+                            <span>{isReplacement ? "Payment collection" : "Payment received by staff"}</span>
                             <strong>
-                              {Number(order.delivery_payment_received) === 1
-                                ? "Yes"
-                                : "No"}
+                              {isReplacement ? "No charge" : Number(order.delivery_payment_received) === 1 ? "Yes" : "No"}
                             </strong>
                           </div>
 
@@ -1417,7 +1409,7 @@ export default function DeliveryDashboard() {
                       </div>
                     )}
 
-                    {Number(order.delivery_payment_received) === 0 &&
+                    {!isReplacement && Number(order.delivery_payment_received) === 0 &&
                       delivered && (
                         <p className="dd-note warning">
                           Payment was not received. Admin must follow up.

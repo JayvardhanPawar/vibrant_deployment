@@ -500,10 +500,8 @@ function formatISTDateTime(value) {
 
 const dateText = formatISTDateTime;
 
-const canCancel = (order) =>
-  !!order &&
-  !["cancelled", "shipped", "delivered", "packing", "ready_to_ship"].includes(order.order_status) &&
-  !order.packing_started_at;
+// The API derives cancellation eligibility from both order and shipping status.
+const canCancel = order => order?.can_cancel === true;
 
 const trackSteps = [
   { label: "Placed", icon: ClipboardList },
@@ -600,8 +598,8 @@ export default function CustomerOrderDetail() {
   const eligibleItems = items.filter(item => returnRequestType === "refund"
     ? Number(item.refund_enabled_snapshot) === 1 && Number(item.refund_window_open) === 1
     : Number(item.replacement_enabled_snapshot) === 1 && Number(item.replacement_window_open) === 1);
-  const canRequestRefund = items.some(item => Number(item.refund_enabled_snapshot) === 1 && Number(item.refund_window_open) === 1);
-  const canRequestReplacement = items.some(item => Number(item.replacement_enabled_snapshot) === 1 && Number(item.replacement_window_open) === 1);
+  const canRequestRefund = order?.payment_status === "paid" && items.some(item => Number(item.refund_enabled_snapshot) === 1 && Number(item.refund_window_open) === 1);
+  const canRequestReplacement = order?.payment_status === "paid" && items.some(item => Number(item.replacement_enabled_snapshot) === 1 && Number(item.replacement_window_open) === 1);
   const rank = trackRank(order);
   const cancelled = order?.order_status === "cancelled";
 
@@ -755,7 +753,7 @@ export default function CustomerOrderDetail() {
           {productReturn ? <section className="od-panel">
             <SectionTitle icon={<RefreshCw size={18} />} title="Return request" />
             <div className="od-status-row">
-              <strong>{humanize(productReturn.request_type === "replacement" && productReturn.replacement_status
+              <strong>{humanize(productReturn.request_type === "replacement" && productReturn.inspection_result === "passed" && productReturn.replacement_status
                 ? `replacement_${productReturn.replacement_status}`
                 : productReturn.return_status)}</strong>
               {productReturn.return_number && <small style={{ fontWeight: 700 }}>Return ID: {productReturn.return_number}</small>}
@@ -765,6 +763,15 @@ export default function CustomerOrderDetail() {
               {productReturn.customer_note && <p className="od-text">Your note: {productReturn.customer_note}</p>}
               {productReturn.admin_note && <p className="od-text">Admin update: {productReturn.admin_note}</p>}
               {productReturn.request_type === "refund" && <p className="od-note">Refunds are processed within 3–4 business days after successful product inspection and approval. Bank credit time may vary.</p>}
+              {productReturn.request_type === "refund" && productReturn.refund_estimate != null && (
+                <p className="od-note">Estimated merchandise refund: <strong>{money(productReturn.refund_estimate)}</strong> (including GST paid; delivery charges excluded).</p>
+              )}
+              {productReturn.request_type === "replacement" && productReturn.inspection_result === "passed" && (
+                <>
+                  {productReturn.replacement_courier && <p className="od-text">Courier: {productReturn.replacement_courier}</p>}
+                  {productReturn.replacement_tracking_number && <p className="od-text">Tracking number: {productReturn.replacement_tracking_number}</p>}
+                </>
+              )}
               {productReturn.items?.length > 0 && productReturn.items.map((item, index) => (
                 <p key={`${item.order_item_id}-${index}`} className="od-text">{item.product_name} · Qty: {item.quantity}</p>
               ))}
@@ -805,7 +812,7 @@ export default function CustomerOrderDetail() {
                     setShowReturnForm(true);
                   }}>Request Return / Replacement</button>
                 </div>
-              ) : <p className="od-note">No refund or replacement option is currently available for these items.</p>
+              ) : <p className="od-note">{order.payment_status !== "paid" ? "Return and replacement requests become available after your original payment is verified." : "No refund or replacement option is currently available for these items."}</p>
             ) : <div className="od-form">
               <label className="od-label">Request type</label>
               <select value={returnRequestType} onChange={e => {
@@ -838,7 +845,7 @@ export default function CustomerOrderDetail() {
               {returnRequestType === "refund" && (
                 <div className="od-refund-destination" style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 14, margin: "14px 0" }}>
                   <strong style={{ display: "block", marginBottom: 8 }}>Refund payment details (required)</strong>
-                  <p className="od-note" style={{ marginTop: 0 }}>Cash refunds are not available. Provide either a UPI ID or bank account to receive your refund.</p>
+                  <p className="od-note" style={{ marginTop: 0 }}>Provide a UPI ID or bank account for the manual refund. The refund covers the merchandise amount actually charged, including GST; delivery charges are excluded.</p>
                   <label className="od-label">Refund method</label>
                   <select value={refundPaymentMethod} onChange={e => setRefundPaymentMethod(e.target.value)} className="od-input">
                     <option value="upi">UPI ID</option>
