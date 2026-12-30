@@ -55,8 +55,8 @@ app.use("/api/orders", require("./routes/orders"));
 app.use("/api/payments/razorpay", razorpay.router);
 app.use("/api/delivery", require("./routes/delivery"));
 app.use("/api/reports", require("./routes/reports"));
-
-
+app.use("/api", require("./routes/homepageBanners"));
+app.use("/api", require("./routes/promotions"));
 // ================= ADMIN LOGIN =================
 
 let dummyPasswordHash;

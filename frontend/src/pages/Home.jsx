@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import Navbar from "../components/Navbar";
-import HeroSection from "../components/home/HeroSection";
+import HeroSection from "../components/home/HomepageHero";
 import BenefitsBar from "../components/home/BenefitsBar";
 import CategorySection from "../components/home/CategorySection";
-import FeaturedProducts from "../components/home/FeaturedProducts";
 import ProductCatalog from "../components/home/ProductCatalog";
 import BottomBanner from "../components/home/BottomBanner";
 import CategoryTicker from "../components/home/CategoryTicker";
+
 import PrinterFinder from "../components/home/PrinterFinder";
 import {
   Offers,
@@ -16,20 +16,25 @@ import {
   Brands,
   Highlights,
 } from "../components/home/DealSections";
-import { getBestOffers, getNewArrivals } from "../components/home/productGroups";
+import {
+  getBestOffers,
+  getNewArrivals,
+} from "../components/home/productGroups";
 import { scrollToCatalog } from "../components/home/homeData";
 import useProducts from "../hooks/useProducts";
-import "./Home.css";
 import Footer from "../components/Footer";
+import "./Home.css";
+
 export default function Home() {
-  const { products, loading, refreshing, error, loadProducts } = useProducts();
+  const { products, loading, refreshing, error, loadProducts } =
+    useProducts();
+
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("All");
 
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    // Map Home page groups to the category values saved in Admin Dashboard.
     const categoryMap = {
       Printers: ["Printers"],
       "Ink & Toner": ["Ink Cartridges", "Toner Cartridges"],
@@ -47,8 +52,11 @@ export default function Home() {
 
     const selectedCategories = categoryMap[activeCategory];
 
-    // These two groups come from product ticks, not from the category field.
-    const groups = { "New Arrivals": getNewArrivals, "Best Offers": getBestOffers };
+    const groups = {
+      "New Arrivals": getNewArrivals,
+      "Best Offers": getBestOffers,
+    };
+
     const list = groups[activeCategory]?.(products) ?? products;
 
     return list.filter((product) => {
@@ -64,7 +72,8 @@ export default function Home() {
         .join(" ")
         .toLowerCase();
 
-      const matchesSearch = !query || searchableText.includes(query);
+      const matchesSearch =
+        !query || searchableText.includes(query);
 
       const productCategory = String(product.category || "")
         .trim()
@@ -81,8 +90,6 @@ export default function Home() {
     });
   }, [products, search, activeCategory]);
 
-  const featuredProducts = products.slice(0, 4);
-
   function chooseCategory(name) {
     setActiveCategory(name);
     setSearch("");
@@ -91,7 +98,10 @@ export default function Home() {
 
   function handleSearchChange(value) {
     setSearch(value);
-    if (value && activeCategory !== "All") setActiveCategory("All");
+
+    if (value && activeCategory !== "All") {
+      setActiveCategory("All");
+    }
   }
 
   function searchCatalog(query) {
@@ -104,22 +114,33 @@ export default function Home() {
     setActiveCategory("All");
   }
 
-  const showFeatured = !search && activeCategory === "All";
-
   return (
     <div className="store-home">
+      {/* Advertisement Popup */}
+      
+
       <Navbar />
+
       <main>
         <HeroSection onChooseCategory={chooseCategory} />
+
         <CategoryTicker />
+
         <BenefitsBar />
+
         <BestDeals products={products} />
+
         <Offers onSearch={searchCatalog} />
-        
-        <CategorySection activeCategory={activeCategory} onChooseCategory={chooseCategory} />
+
+        <CategorySection
+          activeCategory={activeCategory}
+          onChooseCategory={chooseCategory}
+        />
+
         <NewArrivals products={products} />
+
         <BudgetPicks products={products} />
-        {/* {showFeatured && <FeaturedProducts products={featuredProducts} />} */}
+
         <ProductCatalog
           products={products}
           filteredProducts={filteredProducts}
@@ -134,11 +155,19 @@ export default function Home() {
           onRefresh={() => loadProducts(true)}
           onRetry={() => loadProducts()}
         />
-        <Brands products={products} onSearch={searchCatalog} />
+
+        <Brands
+          products={products}
+          onSearch={searchCatalog}
+        />
+
         <PrinterFinder onFind={searchCatalog} />
+
         <Highlights />
+
         <BottomBanner />
       </main>
+
       <Footer />
     </div>
   );

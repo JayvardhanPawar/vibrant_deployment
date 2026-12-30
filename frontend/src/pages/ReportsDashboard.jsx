@@ -8,6 +8,8 @@ import {
 import Navbar from "../components/Navbar";
 import { apiRequest } from "../services/api";
 import "./ReportsDashboard.css";
+import ReportReconciliation from "./ReportReconciliation";
+import { downloadCsv, istDate } from "../utils/reportCsv";
 
 function dateValue(date) {
   const year = date.getFullYear();
@@ -20,7 +22,8 @@ function money(value) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
   }).format(Number(value || 0));
 }
 
@@ -28,20 +31,6 @@ function label(value) {
   return String(value || "—")
     .replaceAll("_", " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
-function downloadCsv(filename, rows) {
-  const csv = rows.map((row) =>
-    row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")
-  ).join("\n");
-
-  const blob = new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
 }
 
 /* ---------- display helpers (UI only) ---------- */
@@ -54,14 +43,15 @@ const PRESETS = [
 ];
 
 function rangeFor(id) {
-  const end = new Date();
+  const today = istDate();
+  const end = new Date(today + "T00:00:00Z");
   const start = new Date(end);
-  if (id === "7d") start.setDate(end.getDate() - 6);
-  else if (id === "30d") start.setDate(end.getDate() - 29);
-  else if (id === "90d") start.setDate(end.getDate() - 89);
-  else if (id === "month") start.setDate(1);
-  else if (id === "year") { start.setMonth(0); start.setDate(1); }
-  return { from: dateValue(start), to: dateValue(end) };
+  if (id === "7d") start.setUTCDate(end.getUTCDate() - 6);
+  else if (id === "30d") start.setUTCDate(end.getUTCDate() - 29);
+  else if (id === "90d") start.setUTCDate(end.getUTCDate() - 89);
+  else if (id === "month") start.setUTCDate(1);
+  else if (id === "year") { start.setUTCMonth(0, 1); }
+  return { from: start.toISOString().slice(0,10), to: today };
 }
 
 // Longer ranges are grouped automatically so the chart stays readable as data grows.
@@ -246,13 +236,10 @@ function PagedTable({ columns, rows, rowKey, emptyText, defaultSort, searchPlace
 }
 
 export default function ReportsDashboard() {
-  const today = useMemo(() => new Date(), []);
-  const initialTo = dateValue(today);
-  const initialFromDate = new Date(today);
-  initialFromDate.setDate(initialFromDate.getDate() - 29);
-
-  const [from, setFrom] = useState(dateValue(initialFromDate));
-  const [to, setTo] = useState(initialTo);
+  const initialRange = useMemo(() => rangeFor("30d"), []);
+  const initialTo = istDate();
+  const [from, setFrom] = useState(initialRange.from);
+  const [to, setTo] = useState(initialRange.to);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -264,34 +251,43 @@ export default function ReportsDashboard() {
   const [showTop, setShowTop] = useState(false);
   const filterRef = useRef(null);
   const chartRef = useRef(null);
+  const requestRef = useRef(null);
 
   async function loadReports(range) {
     const rangeFrom = range?.from ?? from;
     const rangeTo = range?.to ?? to;
 
-    if (!rangeFrom || !rangeTo || rangeFrom > rangeTo) {
-      setError("Please select a valid date range.");
+    if (!rangeFrom || !rangeTo || rangeFrom > rangeTo || rangeTo > istDate() ||
+        (Date.parse(rangeTo) - Date.parse(rangeFrom)) / 86400000 + 1 > 366) {
+      setError("Select a valid date range of up to 366 days, ending today or earlier.");
       return;
     }
 
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     setLoading(true);
     setError("");
 
     try {
       const data = await apiRequest(
-        `/reports/summary?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}`
+        `/reports/summary?from=${encodeURIComponent(rangeFrom)}&to=${encodeURIComponent(rangeTo)}`,
+        { signal: controller.signal }
       );
+      if (controller.signal.aborted) return;
+      if (!data.reconciliation) throw new Error("Install the Phase 5 backend reports files first.");
       setReport(data);
       setGroupBy(autoGroup(rangeFrom, rangeTo));
     } catch (err) {
-      setError(err.message || "Unable to load reports.");
+      if (!controller.signal.aborted) setError(err.message || "Unable to load reports.");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
 
   useEffect(() => {
     loadReports();
+    return () => requestRef.current?.abort();
     // Initial load only; filters are applied using the Apply Filters button.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -338,48 +334,61 @@ export default function ReportsDashboard() {
     if (el) el.scrollLeft = el.scrollWidth;
   }, [chartData, tab, report]);
 
+  const appliedRange = report?.filters || { from, to };
+
   function exportReport() {
-    if (!report) return;
-
+    if (!report || loading || error) return;
+    const r = report.reconciliation;
     const rows = [
-      ["Vib_Ecom Admin Report"],
-      ["From", from, "To", to],
-      [],
-      ["Sales Summary"],
+      ["Vib_Ecom Admin Report — order cohort (IST)"],
+      ["From", appliedRange.from, "To", appliedRange.to],
+      ["Current order/payment/refund states; not settlement or transaction-date totals"],
+      ["Generated at (UTC)", report.generated_at], [],
       ["Metric", "Value"],
-      ["Total Orders", report.sales.total_orders],
-      ["Order Value", report.sales.order_value],
-      ["Collected Revenue", report.sales.collected_revenue],
-      ["Average Order Value", report.sales.average_order_value],
-      ["Cancelled Orders", report.sales.cancelled_orders],
-      [],
+      ["Total orders", report.sales.total_orders],
+      ["Cancelled orders", report.sales.cancelled_orders],
+      ["Replacement orders", report.sales.replacement_orders],
+      ["Commercial order value", report.sales.order_value],
+      ["Average commercial order value", report.sales.average_order_value],
+      ["Recorded gross receipts", r.gross_received],
+      ["Razorpay recorded receipts", r.online_received],
+      ["COD recorded receipts", r.cod_received],
+      ["Other recorded receipts", r.other_received],
+      ["Completed refunds", r.completed_refunds],
+      ["Net recorded receipts", r.net_received],
+      ["Refunds processing", r.processing_refunds],
+      ["Refunds failed", r.failed_refunds],
+      ["Uncollected order balance", r.uncollected_order_balance],
+      ["Cancelled orders refund due", r.cancelled_refund_due],
+      ["Orders needing review", r.issue_orders], [],
+      ["COD collection attempts", report.cod_collections.total],
+      ["Verified COD", report.cod_collections.verified_amount],
+      ["Verified cash", report.cod_collections.verified_cash],
+      ["Verified UPI", report.cod_collections.verified_upi],
+      ["Awaiting verification", report.cod_collections.pending_amount],
+      ["Pending verification count", report.cod_collections.pending_verifications],
+      ["Rejected collection amount (not receipts)", report.cod_collections.rejected_amount], [],
+      ["Order date", "Orders", "Commercial order value", "Gross receipts", "Completed refunds", "Net receipts"],
+      ...report.daily_sales.map(d => [d.date,d.total_orders,d.order_value,d.gross_received,d.completed_refunds,d.collected_revenue]), [],
       ["Order Status", "Orders"],
-      ...report.order_statuses.map((item) => [label(item.status), item.total]),
-      [],
-      ["Payment Method", "Payment Status", "Orders", "Amount"],
-      ...report.payments.map((item) => [
-        label(item.payment_method), label(item.payment_status),
-        item.total_orders, item.amount
-      ]),
-      [],
-      ["Top Products", "Units Sold", "Sales Value"],
-      ...report.top_products.map((item) => [
-        item.product_name, item.units_sold, item.sales_value
-      ]),
-      [],
+      ...report.order_statuses.map(item => [label(item.status), item.total]), [],
+      ["Payment Method (order)", "Payment Status (order)", "Orders", "Order amount (not receipts)"],
+      ...report.payments.map(item => [label(item.payment_method), label(item.payment_status),item.total_orders,item.amount]), [],
+      ["Top Products", "Ordered units", "Merchandise order value"],
+      ...report.top_products.map(item => [item.product_name, item.units_sold,item.sales_value]), [],
+      ["Inventory snapshot", "Count"],
+      ...Object.entries(report.products), [],
       ["Delivery Staff", "Assigned Orders", "Delivered", "Active"],
-      ...report.delivery.map((item) => [
-        item.full_name, item.assigned_orders, item.delivered_orders, item.active_orders
-      ])
+      ...report.delivery.map(item => [item.full_name,item.assigned_orders,item.delivered_orders,item.active_orders])
     ];
-
-    downloadCsv(`vib-ecom-admin-report-${from}-to-${to}.csv`, rows);
+    downloadCsv(`vib-ecom-admin-report-${appliedRange.from}-to-${appliedRange.to}.csv`, rows);
   }
 
   const tabs = report ? [
     { id: "overview", label: "Overview", icon: BarChart3 },
     { id: "products", label: "Products", icon: Package, count: report.top_products.length },
-    { id: "payments", label: "Payments & COD", icon: IndianRupee, count: report.payments.length },
+    { id: "payments", label: "Payments & COD", icon: IndianRupee },
+    { id: "reconciliation", label: "Reconciliation", icon: AlertTriangle, count: report.reconciliation.issue_orders },
     { id: "delivery", label: "Delivery", icon: Truck, count: report.delivery.length }
   ] : [];
 
@@ -396,7 +405,7 @@ export default function ReportsDashboard() {
             <h1>Reports Dashboard</h1>
             <p>Monitor sales, orders, products, payments and delivery performance.</p>
           </div>
-          <button className="reports-export" onClick={exportReport} disabled={!report || loading}>
+          <button className="reports-export" onClick={exportReport} disabled={!report || loading || !!error}>
             <Download size={17} /> Export CSV
           </button>
         </header>
@@ -434,7 +443,7 @@ export default function ReportsDashboard() {
           </div>
         </section>
 
-        {error && <div className="reports-error"><AlertTriangle size={18} /> {error}</div>}
+        {error && <div className="reports-error" role="alert"><AlertTriangle size={18} /> {error}{report ? " Showing the last successfully loaded date range." : ""}</div>}
 
         {loading && !report ? (
           <div className="reports-loading">Loading report data from database...</div>
@@ -443,11 +452,11 @@ export default function ReportsDashboard() {
             <section className="reports-kpis">
               <article className="reports-kpi">
                 <span className="reports-kpi-icon red"><IndianRupee size={21} /></span>
-                <div><small>Collected Revenue</small><strong>{money(report.sales.collected_revenue)}</strong><em>Orders marked as paid</em></div>
+                <div><small>Net recorded receipts</small><strong>{money(report.reconciliation.net_received)}</strong><em>Gross payments minus completed refunds</em></div>
               </article>
               <article className="reports-kpi">
                 <span className="reports-kpi-icon purple"><TrendingUp size={21} /></span>
-                <div><small>Order Value</small><strong>{money(report.sales.order_value)}</strong><em>Excludes cancelled orders</em></div>
+                <div><small>Order Value</small><strong>{money(report.sales.order_value)}</strong><em>Excludes cancelled and replacement orders</em></div>
               </article>
               <article className="reports-kpi">
                 <span className="reports-kpi-icon blue"><ShoppingBag size={21} /></span>
@@ -455,10 +464,11 @@ export default function ReportsDashboard() {
               </article>
               <article className="reports-kpi">
                 <span className="reports-kpi-icon green"><Package size={21} /></span>
-                <div><small>Average Order Value</small><strong>{money(report.sales.average_order_value)}</strong><em>Non-cancelled orders</em></div>
+                <div><small>Average Order Value</small><strong>{money(report.sales.average_order_value)}</strong><em>Commercial orders with known totals</em></div>
               </article>
             </section>
 
+            <p className="reports-note">Showing orders placed {appliedRange.from} to {appliedRange.to} (IST), with current ledger statuses. Financial totals are internal records, not bank settlements.</p>
             {/* Sticky section tabs: one section at a time instead of one very long page */}
             <nav className="reports-tabs" aria-label="Report sections">
               <div className="reports-tablist" role="tablist">
@@ -488,7 +498,7 @@ export default function ReportsDashboard() {
                 title="Change date range"
               >
                 <CalendarDays size={16} />
-                {shortDate(from)} – {shortDate(to)}
+                {shortDate(appliedRange.from)} – {shortDate(appliedRange.to)}
                 <span>Change</span>
               </button>
             </nav>
@@ -498,14 +508,14 @@ export default function ReportsDashboard() {
                 <article className="reports-card reports-wide">
                   <div className="reports-card-head">
                     <div><h2>Sales overview</h2><p>Order value by order date</p></div>
-                    <span className="reports-period">{from} – {to}</span>
+                    <span className="reports-period">{appliedRange.from} – {appliedRange.to}</span>
                   </div>
 
                   {report.daily_sales.length > 0 && (
                     <>
                       <div className="reports-mini-stats">
                         <div><span>Total in range</span><strong>{money(salesStats.total)}</strong></div>
-                        <div><span>Average / active day</span><strong>{money(salesStats.average)}</strong></div>
+                        <div><span>Average / order day</span><strong>{money(salesStats.average)}</strong></div>
                         <div>
                           <span>Best day</span>
                           <strong>{money(salesStats.best?.order_value)}</strong>
@@ -531,7 +541,7 @@ export default function ReportsDashboard() {
                   {chartData.length ? (
                     <div className="reports-chart" ref={chartRef}>
                       {chartData.map((item) => {
-                        const height = Math.max(4, (item.value / maxDailySales) * 100);
+                        const height = item.value > 0 ? Math.max(4, (item.value / maxDailySales) * 100) : 0;
                         return (
                           <div className="reports-chart-col" key={item.key} title={`${item.title}: ${money(item.value)}`}>
                             <div className="reports-chart-value">{money(item.value)}</div>
@@ -542,7 +552,7 @@ export default function ReportsDashboard() {
                       })}
                     </div>
                   ) : <div className="reports-empty">No orders found for this date range.</div>}
-                  <div className="reports-chart-legend"><i /> Order value (excluding cancelled orders){chartData.length > 12 ? " · scroll sideways for more" : ""}</div>
+                  <div className="reports-chart-legend"><i /> Order value (excluding cancelled and replacement orders){chartData.length > 12 ? " · scroll sideways for more" : ""}</div>
                 </article>
 
                 <article className="reports-card">
@@ -573,7 +583,7 @@ export default function ReportsDashboard() {
                 </section>
 
                 <section className="reports-card">
-                  <div className="reports-card-head"><div><h2>Top-selling products</h2><p>Based on non-cancelled order items · click a column to sort</p></div></div>
+                  <div className="reports-card-head"><div><h2>Top ordered products</h2><p>Non-cancelled commercial order items · click a column to sort</p></div></div>
                   <PagedTable
                     rows={report.top_products}
                     rowKey={(item) => `${item.product_id}-${item.product_name}`}
@@ -582,8 +592,8 @@ export default function ReportsDashboard() {
                     defaultSort={{ key: "sales_value", dir: "desc" }}
                     columns={[
                       { key: "product_name", label: "Product" },
-                      { key: "units_sold", label: "Units sold", numeric: true },
-                      { key: "sales_value", label: "Sales value", numeric: true, render: (item) => money(item.sales_value), text: (item) => money(item.sales_value) }
+                      { key: "units_sold", label: "Ordered units", numeric: true },
+                      { key: "sales_value", label: "Merchandise value", numeric: true, render: (item) => money(item.sales_value), text: (item) => money(item.sales_value) }
                     ]}
                   />
                 </section>
@@ -593,37 +603,56 @@ export default function ReportsDashboard() {
             {tab === "payments" && (
               <>
                 <section className="reports-card reports-section-gap">
-                  <div className="reports-card-head"><div><h2>COD collections</h2><p>Collection verification summary</p></div></div>
+                  <div className="reports-card-head"><div><h2>Recorded payments and refunds</h2><p>Current ledger amounts for this order cohort</p></div></div>
+                  <div className="reports-recon-grid">
+                    {[
+                      ["Razorpay gross receipts", report.reconciliation.online_received],
+                      ["COD gross receipts", report.reconciliation.cod_received],
+                      ["Other gross receipts", report.reconciliation.other_received],
+                      ["Completed refunds", report.reconciliation.completed_refunds],
+                      ["Processing refunds", report.reconciliation.processing_refunds],
+                      ["Failed refunds", report.reconciliation.failed_refunds]
+                    ].map(([name,value]) => <div key={name}><span>{name}</span><strong>{money(value)}</strong></div>)}
+                  </div>
+                  <p className="reports-note">COD verification is evidence for the COD payment record, not additional revenue. Processing or failed refunds are not deducted from gross receipts.</p>
+                </section>
+                <section className="reports-card reports-section-gap">
+                  <div className="reports-card-head"><div><h2>COD collections</h2><p>Collection attempts for orders placed in the selected period</p></div></div>
                   <div className="reports-cod-summary reports-cod-row">
                     <div><span>Verified amount</span><strong>{money(report.cod_collections.verified_amount)}</strong></div>
+                    <div><span>Verified cash</span><strong>{money(report.cod_collections.verified_cash)}</strong></div>
+                    <div><span>Verified UPI</span><strong>{money(report.cod_collections.verified_upi)}</strong></div>
                     <div><span>Pending amount</span><strong>{money(report.cod_collections.pending_amount)}</strong></div>
                     <div><span>Pending verifications</span><strong>{report.cod_collections.pending_verifications}</strong></div>
+                    <div><span>Rejected attempts</span><strong>{report.cod_collections.rejected_count}</strong></div>
                   </div>
                 </section>
 
                 <section className="reports-card">
-                  <div className="reports-card-head"><div><h2>Payment summary</h2><p>Payment method and payment status breakdown</p></div></div>
+                  <div className="reports-card-head"><div><h2>Order payment-state breakdown</h2><p>Order amounts grouped by current payment state; these are not collected receipts</p></div></div>
                   <PagedTable
                     rows={report.payments}
                     rowKey={(item) => `${item.payment_method}-${item.payment_status}`}
-                    emptyText="No payment records found."
+                    emptyText="No orders found."
                     searchPlaceholder="Search payments…"
                     defaultSort={{ key: "amount", dir: "desc" }}
                     columns={[
                       { key: "payment_method", label: "Method", render: (item) => label(item.payment_method), text: (item) => label(item.payment_method) },
                       { key: "payment_status", label: "Payment status", render: (item) => label(item.payment_status), text: (item) => label(item.payment_status) },
                       { key: "total_orders", label: "Orders", numeric: true },
-                      { key: "amount", label: "Amount", numeric: true, render: (item) => money(item.amount), text: (item) => money(item.amount) }
+                      { key: "amount", label: "Order amount", numeric: true, render: (item) => money(item.amount), text: (item) => money(item.amount) }
                     ]}
                   />
                 </section>
               </>
             )}
 
+            {tab === "reconciliation" && <ReportReconciliation key={report.generated_at} report={report} />}
+
             {tab === "delivery" && (
               <section className="reports-card">
                 <div className="reports-card-head">
-                  <div><h2>Delivery performance</h2><p>Orders assigned during selected period · click a column to sort</p></div>
+                  <div><h2>Delivery performance</h2><p>Current assignments for orders placed in the selected period · click a column to sort</p></div>
                   <Truck size={22} />
                 </div>
                 <PagedTable

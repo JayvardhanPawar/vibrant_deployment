@@ -1,0 +1,31 @@
+.vib-promotion-dialog {
+  box-sizing:border-box;
+  position:fixed;
+  inset:0;
+  margin:auto;
+  padding:0;
+  border:0;
+  border-radius:16px;
+  background:#fff;
+  color:#222;
+  width:max-content;
+  max-width:min(92vw,760px);
+  max-height:90vh;
+  max-height:90dvh;
+  overflow:hidden;
+  box-shadow:0 24px 100px #0006;
+}
+.vib-promotion-dialog::backdrop {background:rgba(15,17,24,.73);}
+.vib-promotion-dialog[open] {animation:vib-promotion-enter .2s ease-out;}
+.vib-promotion-body {position:relative;display:flex;align-items:center;justify-content:center;}
+.vib-promotion-link {display:block;line-height:0;}
+.vib-promotion-image {display:block;width:auto;height:auto;max-width:min(92vw,760px);max-height:85vh;max-height:85dvh;object-fit:contain;}
+.vib-promotion-close {
+  position:absolute;top:10px;right:10px;width:44px;height:44px;display:grid;place-items:center;
+  border:1px solid #ddd;border-radius:50%;background:#fff;color:#222;font:400 30px/1 system-ui,sans-serif;
+  cursor:pointer;box-shadow:0 2px 10px #0004;padding:0;
+}
+.vib-promotion-close:hover {background:#f5f5f5;}
+.vib-promotion-close:focus-visible,.vib-promotion-link:focus-visible {outline:3px solid #e11d2e;outline-offset:-3px;}
+@keyframes vib-promotion-enter {from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.vib-promotion-dialog[open]{animation:none}}

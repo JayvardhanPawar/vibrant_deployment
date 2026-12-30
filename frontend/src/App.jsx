@@ -6,10 +6,13 @@ import { getCustomerToken, subscribeCustomerSession } from "./services/customerA
 import { CartProvider } from "./context/CartContext";
 import ResetPassword from "./pages/ResetPassword";
 import Home from "./pages/Home";
+import AdminHomepageBanners from "./pages/AdminHomepageBanners";
+import PromotionPopup from "./components/home/PromotionPopup";
 import DeliveryResetPassword from "./pages/DeliveryResetPassword";
 import Products from "./pages/Products";
 import ProductDetail from "./pages/ProductDetail";
 import CartPage from "./pages/CartPage";
+import AdminPromotions from "./pages/AdminPromotions";
 import Contact from "./pages/Contact";
 import CustomerForgotPassword from "./pages/CustomerForgotPassword";
 import DeliveryForgotPassword from "./pages/DeliveryForgotPassword";
@@ -44,7 +47,7 @@ function AccessDenied({ admin }) {
     ["dashboard", "Overview", "/admin/dashboard"], ["products", "Products", "/admin/products"],
     ["orders", "Orders", "/admin/orders"], ["returns_replacements", "Returns", "/admin/returns"],
     ["delivery_staff", "Delivery Staff", "/admin/delivery-staff"], ["payments_cod", "COD Collections", "/admin/cod-collections"],
-    ["reports", "Reports", "/admin/reports"], ["audit_logs", "Audit Logs", "/admin/audit-logs"]
+    ["reports", "Reports", "/admin/reports"], ["homepage_banners", "Homepage Banners", "/admin/homepage-banners"], ["audit_logs", "Audit Logs", "/admin/audit-logs"]
   ].filter(([key]) => admin?.role === "master" || admin?.permissions?.[key]?.view === true);
   return <div style={{ minHeight: "55vh", display: "grid", placeItems: "center", padding: 24, textAlign: "center" }}>
     <div><h2 style={{ color: "#7a0b14" }}>Access restricted</h2><p>Your admin account does not have permission to open this module.</p>
@@ -124,7 +127,9 @@ function DeliveryProtectedRoute({ children }) {
 }
 
 export default function App() {
-  return <CartProvider><Routes>
+  return <CartProvider>
+    <PromotionPopup />
+    <Routes>
     <Route path="/" element={<Home />} />
     <Route path="/products" element={<Products />} />
     <Route path="/products/:id" element={<ProductDetail />} />
@@ -137,7 +142,14 @@ export default function App() {
     <Route path="/account/orders" element={<CustomerProtectedRoute><CustomerOrders /></CustomerProtectedRoute>} />
     <Route path="/account/orders/:id" element={<CustomerProtectedRoute><CustomerOrderDetail /></CustomerProtectedRoute>} />
     <Route path="/contact" element={<Contact />} />
-
+<Route
+  path="/admin/promotions"
+  element={
+    <ProtectedRoute moduleKey="promotions">
+      <AdminPromotions />
+    </ProtectedRoute>
+  }
+/>
     <Route path="/admin/login" element={<AdminLogin />} />
     <Route path="/admin/dashboard" element={<ProtectedRoute moduleKey="dashboard"><AdminOverview /></ProtectedRoute>} />
     <Route path="/admin/products/add" element={<ProtectedRoute moduleKey="products"><AdminDashboard /></ProtectedRoute>} />
@@ -155,6 +167,7 @@ export default function App() {
   }
 />
     <Route path="/admin/cod-collections" element={<ProtectedRoute moduleKey="payments_cod"><AdminCODCollections /></ProtectedRoute>} />
+    <Route path="/admin/homepage-banners" element={<ProtectedRoute moduleKey="homepage_banners"><AdminHomepageBanners /></ProtectedRoute>} />
     <Route path="/admin/reports" element={<ProtectedRoute moduleKey="reports"><ReportsDashboard /></ProtectedRoute>} />
     <Route path="/admin/audit-logs" element={<ProtectedRoute moduleKey="audit_logs"><AdminAuditLogs /></ProtectedRoute>} />
     <Route path="/admin/admins" element={<ProtectedRoute moduleKey="admin_management" masterOnly><AdminManagement /></ProtectedRoute>} />

@@ -355,26 +355,56 @@ export default function AdminLogin() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleLogin(e) {
-    e.preventDefault();
+async function handleLogin(e) {
+  e.preventDefault();
 
-    try {
-      setLoading(true);
-      setError("");
+  try {
+    setLoading(true);
+    setError("");
 
-      const data = await apiRequest("/admin/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
+    await apiRequest("/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
 
-      localStorage.setItem("admin_session_active", "1");
-      navigate("/admin/dashboard");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
+    const session = await apiRequest("/admin/me");
+
+    if (!session.admin) {
+      throw new Error("Unable to verify admin session.");
     }
+
+    localStorage.setItem("admin_session_active", "1");
+
+    const destinations = [
+      ["dashboard", "/admin/dashboard"],
+      ["products", "/admin/products"],
+      ["orders", "/admin/orders"],
+      ["returns_replacements", "/admin/returns"],
+      ["payments_cod", "/admin/cod-collections"],
+      ["delivery_staff", "/admin/delivery-staff"],
+      ["reports", "/admin/reports"],
+      ["promotions", "/admin/promotions"],
+      ["homepage_banners", "/admin/homepage-banners"],
+      ["audit_logs", "/admin/audit-logs"],
+    ];
+
+    const first = destinations.find(
+      ([key]) =>
+        session.admin.role === "master" ||
+        session.admin.permissions?.[key]?.view === true
+    );
+
+    setPassword("");
+    navigate(first?.[1] || "/admin/dashboard", {
+      replace: true,
+    });
+
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setLoading(false);
   }
+}
 
   return (
     <div className="login-page">

@@ -1,0 +1,25 @@
+.vib-home-hero-wrap{padding:20px 16px 8px;}
+.vib-home-hero{max-width:1240px;margin:0 auto;overflow:hidden;border-radius:25px;border:1px solid #e0e1e6;box-shadow:0 13px 36px -24px #21202b65;background:#f8f8fa;}
+.vib-hero-slides{display:grid;grid-template-columns:minmax(0,1fr);isolation:isolate;}
+.vib-hero-link{grid-area:1/1;color:inherit;text-decoration:none!important;display:block;min-width:0;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .42s ease,visibility .42s;}
+.vib-hero-link.is-active{opacity:1;visibility:visible;pointer-events:auto;z-index:1;}
+.vib-hero-link:focus-visible{outline:3px solid #bc1023;outline-offset:-4px;z-index:2;}
+.vib-hero-controls{display:flex;align-items:center;justify-content:center;gap:9px;padding:9px 10px;background:#fff;border-top:1px solid #e9e9ed;}
+.vib-hero-controls button{cursor:pointer;display:grid;place-items:center;border:0;background:transparent;color:#3c3d45;width:35px;height:34px;border-radius:7px;}
+.vib-hero-controls button:hover{background:#f6e8ea;color:#b51223;}
+.vib-hero-controls button:focus-visible{outline:2px solid #b51223;outline-offset:2px;}
+.vib-hero-dots{display:flex;gap:7px;align-items:center;}
+.vib-hero-dots button{width:10px;height:10px;min-width:10px;border-radius:20px;background:#c2c3c9;padding:0;transition:width .2s,background .2s;}
+.vib-hero-dots button.is-active{width:27px;background:#c90e23;}
+.vib-hero-control-separator{width:1px;height:22px;background:#dedee3;}
+@media(max-width:600px){.vib-home-hero-wrap{padding:13px 10px 5px;}.vib-home-hero{border-radius:17px;}}
+@media(prefers-reduced-motion:reduce){.vib-hero-link,.vib-hero-dots button{transition:none;}}
+.vib-hero-link{display:flex;}
+.vib-hero-link>.vib-hero-design{width:100%;flex:1;}
+/* Same frame and navigation colours as the original static hero. */
+.vib-home-hero{border:1px solid #efdfe1;border-radius:24px;background:linear-gradient(120deg,#fff 0%,#fff7f7 55%,#ffeaec 100%);box-shadow:0 24px 46px -34px rgba(159,16,32,.55);}
+.vib-hero-controls{gap:10px;padding:10px;border-color:#f3e6e8;}
+.vib-hero-controls button{color:#6f585c;border-radius:50%;}
+.vib-hero-dots button{background:#e8cdd1;border-radius:20px;}
+.vib-hero-dots button.is-active{background:#c91f32;}
+@media(max-width:520px){.vib-home-hero{border-radius:18px;}}

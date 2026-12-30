@@ -1,0 +1,18 @@
+/* The layout and styling are shared with the user's existing static HeroSection.css. */
+.vib-hero-design.store-hero-wrap{padding:0;width:100%;height:100%;background:linear-gradient(120deg,#fff 0%,#fff7f7 55%,#ffeaec 100%);}
+.vib-hero-design .vib-hero-static-card{height:100%;min-width:0;}
+.vib-hero-design .store-hero-copy{overflow-wrap:anywhere;}
+.vib-hero-design .store-hero-art{min-width:0;}
+.vib-hero-design .vib-hero-product-image{position:relative;z-index:1;display:block;width:100%;height:100%;max-height:400px;object-fit:contain;filter:drop-shadow(0 16px 15px #7a0b1426);}
+.vib-hero-design .hero-art-tag{z-index:2;max-width:95%;white-space:normal;overflow-wrap:anywhere;text-align:center;}
+.vib-hero-design .vib-hero-empty-image{position:relative;display:grid;place-items:center;gap:10px;color:var(--red-dark);font-size:14px;}
+.vib-hero-design .vib-hero-full-link{position:absolute;inset:0;z-index:3;cursor:pointer;border-radius:inherit;}
+.vib-hero-design .vib-hero-full-link:focus-visible{outline:3px solid var(--red);outline-offset:-5px;}
+.vib-hero-design .vib-hero-secondary-link{position:relative;z-index:4;text-decoration:none;}
+.vib-hero-design .store-primary-btn{pointer-events:none;}
+.vib-hero-design .store-hero-art{animation:none!important;}
+.vib-hero-design-preview .store-primary-btn,.vib-hero-design-preview .store-secondary-btn{cursor:default;}
+.vib-hero-design-preview *{animation:none!important;transition:none!important;}
+@media(max-width:960px){.vib-hero-design .vib-hero-product-image{max-height:330px;}}
+@media(max-width:520px){.vib-hero-design .store-hero-art{height:300px;}.vib-hero-design .vib-hero-product-image{max-height:280px;}.vib-hero-design .hero-art-tag{max-width:90%;}}
+@media(prefers-reduced-motion:reduce){.vib-hero-design *{animation:none!important;transition:none!important;}}

@@ -68,6 +68,7 @@ function classifyRequest(rawPath, rawMethod) {
   if ((m=path.match(/^\/api\/admin\/(login|logout)$/))) return rule("authentication","session",m[1]);
   if (path === "/api/admin/me") return rule("authentication","session","session_checked");
   if (path === "/api/admin/audit-logs") return rule("audit_logs","audit_log","viewed");
+  if (path === "/api/admin/homepage-banners" || path.startsWith("/api/admin/homepage-banners/")) return rule("homepage_banners","homepage_banner",methodAction(method),path.match(/^\/api\/admin\/homepage-banners\/([123])(?:\/|$)/)?.[1] || "0",null,true);
   if ((m=path.match(/^\/api\/admin\/admins(?:\/(\d{1,20}))?$/))) return rule("admin_management","admin",method === "DELETE"?"deactivated":methodAction(method),m[1],null,true);
   if(path === "/api/admin/modules") return rule("admin_management","module","viewed");
   if((m=path.match(/^\/api\/admin\/notifications(?:\/(\d{1,20})\/read|\/read-all)?$/))) return rule("notifications","notification",methodAction(method),m[1]);
@@ -103,6 +104,7 @@ function classifyRequest(rawPath, rawMethod) {
   }
   if((m=path.match(/^\/api\/delivery\/(orders|returns|replacements)\/(\d{1,20})\/(delivery-status|collection|upi-qr|status)$/))) return rule(m[3]==="collection"||m[3]==="upi-qr"?"payments_cod":"delivery",m[1]==="orders"?"order":m[1]==="returns"?"return":"replacement",m[3].replaceAll("-","_"),m[2]);
   if((m=path.match(/^\/api\/customer\/(login|register|logout|me|addresses(?:\/\d{1,20}(?:\/default)?)?|forgot-password|reset-password)$/))) return rule("customers","customer",m[1].split("/")[0],null,null,!["forgot-password","reset-password"].includes(m[1]));
+  if (path === "/api/admin/promotions/banners" || path.startsWith("/api/admin/promotions/banners/")) return rule("promotions","page_promotion",methodAction(method),path.match(/^\/api\/admin\/promotions\/banners\/(\d+)(?:\/|$)/)?.[1] || "0",null,true);
   // A denied unknown admin API is still a security event, with no raw URL.
   if(path.startsWith("/api/admin/")||path.startsWith("/api/orders/admin/")||path.startsWith("/api/delivery/admin/")) return rule("authentication","admin_endpoint","unknown_endpoint");
   return null;

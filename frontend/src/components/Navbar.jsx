@@ -17,6 +17,7 @@ import {
   X,
   ChevronDown,
   BarChart3,
+  Tag,
   ChartColumn,
   Bell,
   CheckCheck,
@@ -107,6 +108,7 @@ const css = `
   gap: 10px;
   text-decoration: none;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .brand-logo {
@@ -457,6 +459,24 @@ const css = `
 }
 
 /* ---------- MOBILE ---------- */
+.mobile-cart-toggle {
+  display: none;
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #f7c9ce;
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--red-2);
+  text-decoration: none;
+  transition: background 0.3s ease, color 0.3s ease;
+}
+.mobile-cart-toggle:hover, .mobile-cart-toggle.active { background: var(--red-1); color: #ffffff; }
+.mobile-cart-toggle .cart-count { top: -7px; right: -7px; }
+
 .mobile-menu-toggle {
   display: none;
   width: 42px;
@@ -506,9 +526,13 @@ const css = `
   background: #ffffff;
 }
 
+.mobile-menu > a,
+.mobile-menu > button { box-sizing: border-box; }
+
 .mobile-menu > a {
   min-height: 44px;
-  padding: 11px 6px;
+  padding: 10px 6px;
+  line-height: 1.3;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -524,6 +548,9 @@ const css = `
   color: var(--red-1);
   padding-left: 12px;
 }
+.mobile-menu > a.sub { padding-left: 24px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.mobile-menu > a.sub:hover { padding-left: 30px; }
+.mobile-menu-cart-count { margin-left: auto; min-width: 22px; padding: 2px 7px; border-radius: 999px; background: var(--red-1); color: #fff; font-size: 11px; font-weight: 800; text-align: center; }
 
 .mobile-menu > button {
   width: 100%;
@@ -568,6 +595,124 @@ const css = `
   min-height: 70px;
 }
 
+/* ---------- ADMIN SIDEBAR (desktop) ---------- */
+.admin-sidebar { display: none; }
+
+@media (min-width: 1151px) {
+  body.has-admin-sidebar { padding-left: 264px; }
+
+  .navbar-admin .navbar-navigation,
+  .navbar-admin .brand,
+  .navbar-admin .admin-header-link { display: none; }
+  .navbar-admin .navbar-main { min-height: 64px; justify-content: flex-end; }
+
+  .admin-sidebar {
+    --red-1: #e11d2e;
+    --red-2: #b3121f;
+    --red-3: #7a0b14;
+    --red-line: #f3d3d6;
+    --ink: #3b1f23;
+    --muted: #7c5b5f;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 60;
+    width: 264px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    border-right: 1px solid var(--red-line);
+    box-shadow: 10px 0 30px -24px rgba(179, 18, 31, 0.45);
+  }
+  .admin-sidebar::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--red-3), var(--red-1), #ff6b76);
+  }
+  .admin-sidebar .brand { padding: 22px 20px 18px; border-bottom: 1px solid #f7e1e3; }
+  .admin-sidebar-label {
+    padding: 16px 22px 6px;
+    color: #a58a8e;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .admin-sidebar-nav {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 12px 12px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #f0b8bd transparent;
+  }
+  .admin-sidebar-nav a {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 650;
+    text-decoration: none;
+    transition: background 0.25s ease, color 0.25s ease;
+  }
+  .admin-sidebar-nav a svg { flex: none; color: var(--muted); transition: color 0.25s ease; }
+  .admin-sidebar-nav a:hover { background: #fff3f4; color: var(--red-1); }
+  .admin-sidebar-nav a:hover svg { color: var(--red-1); }
+  .admin-sidebar-nav a.active { background: #ffe9eb; color: var(--red-2); font-weight: 800; }
+  .admin-sidebar-nav a.active svg { color: var(--red-1); }
+  .admin-sidebar-nav a.active::before {
+    content: "";
+    position: absolute;
+    left: -12px;
+    top: 8px;
+    bottom: 8px;
+    width: 4px;
+    border-radius: 0 4px 4px 0;
+    background: var(--red-1);
+  }
+  .admin-sidebar-foot { padding: 12px; border-top: 1px solid #f7e1e3; display: grid; gap: 4px; }
+  .admin-sidebar-user { padding: 6px 12px 10px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  .admin-sidebar-user strong { display: block; color: var(--red-3); font-size: 13px; overflow-wrap: anywhere; }
+  .admin-sidebar-foot a,
+  .admin-sidebar-foot button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 650;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.25s ease, color 0.25s ease;
+  }
+  .admin-sidebar-foot a:hover,
+  .admin-sidebar-foot button:hover { background: #fff3f4; color: var(--red-1); }
+  .admin-sidebar a:focus-visible,
+  .admin-sidebar button:focus-visible { outline: 2px solid var(--red-1); outline-offset: 2px; }
+}
+
 /* ---------- KEYFRAMES ---------- */
 @keyframes nav-drop {
   from { transform: translateY(-100%); opacity: 0; }
@@ -607,8 +752,9 @@ const css = `
 /* ---------- ADMIN LAYOUT ---------- */
 .navbar-main > .nav-admin-notifications { margin-left: auto; }
 .navbar-admin .navbar-main { gap: 16px; }
-.navbar-admin .navbar-nav-links { justify-content: space-between; gap: 16px; }
-.navbar-admin .navbar-nav-links > a { flex-direction: row; gap: 7px; }
+.navbar-admin .navbar-nav-links { justify-content: flex-start; gap: 22px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #f0b8bd transparent; }
+.navbar-admin .navbar-nav-links > a { flex: none; flex-direction: row; gap: 7px; }
+.navbar-nav-links, .navbar-main { min-width: 0; }
 .mobile-menu > a.active { color: var(--red-1); }
 
 /* Keep the expanded desktop navigation usable on medium-width laptops. */
@@ -616,8 +762,7 @@ const css = `
   .navbar-main { gap: 14px; padding-left: 2.5%; padding-right: 2.5%; }
   .navbar-search { max-width: 340px; }
   .navbar-actions { gap: 12px; }
-  .navbar-nav-links { gap: 18px; overflow-x: auto; scrollbar-width: none; }
-  .navbar-nav-links::-webkit-scrollbar { display: none; }
+  .navbar-nav-links { gap: 18px; }
 }
 
 /* ---------- TABLET: actions move into the menu ---------- */
@@ -628,7 +773,8 @@ const css = `
   .navbar-admin .navbar-navigation { display: none; }
   .navbar-search { max-width: none; }
   .mobile-menu-toggle { display: inline-flex; flex-shrink: 0; }
-  .navbar:not(.navbar-admin) .mobile-menu-toggle { margin-left: auto; }
+  .mobile-cart-toggle { display: inline-flex; margin-left: auto; }
+  .navbar:not(.navbar-admin) .mobile-menu-toggle { margin-left: 0; }
   .mobile-menu {
     display: flex;
     flex-direction: column;
@@ -637,6 +783,7 @@ const css = `
     border-top: 1px solid var(--red-line);
     max-height: calc(100vh - 80px);
     max-height: calc(100dvh - 80px);
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
     overflow-y: auto;
     overscroll-behavior: contain;
     animation: menu-down 0.3s var(--ease) both;
@@ -649,7 +796,7 @@ const css = `
 }
 
 @media (min-width: 761px) and (max-width: 1150px) {
-  .navbar-admin .mobile-menu {
+  .navbar .mobile-menu {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 24px;
@@ -663,7 +810,7 @@ const css = `
   .navbar-search,
   .navbar-navigation { display: none; }
   .brand-logo { width: 38px; height: 38px; }
-  .brand-name { font-size: 18px; }
+  .brand-name { font-size: 18px; overflow: hidden; text-overflow: ellipsis; }
   .mobile-menu { padding: 13px 18px 18px; }
   .mobile-search { flex-shrink: 0; }
   .mobile-search input { font-size: 16px; }
@@ -682,6 +829,7 @@ const css = `
   .brand { gap: 6px; }
   .brand-logo { width: 32px; height: 32px; }
   .brand-name { font-size: 16px; }
+  .mobile-cart-toggle, .mobile-menu-toggle { width: 38px; height: 38px; }
 }
 
 /* ---------- ACCESSIBILITY ---------- */
@@ -704,6 +852,7 @@ const css = `
 `;
 
 const ADMIN_LINKS = [
+  { to: "/admin/homepage-banners", label: "Homepage Banners", icon: Package, exact: true, module: "homepage_banners" },
   { to: "/admin/dashboard", label: "Overview", icon: ChartColumn, exact: true, module: "dashboard" },
   { to: "/admin/products/add", label: "Add Product", icon: PlusCircle, exact: true, module: "products", action: "create" },
   { to: "/admin/products", label: "View All Products", icon: Package, exact: true, module: "products" },
@@ -714,6 +863,13 @@ const ADMIN_LINKS = [
   { to: "/admin/delivery-staff", label: "Delivery Staff", icon: UserRound, exact: true, module: "delivery_staff" },
   { to: "/admin/delivery-staff-report", label: "Delivery Staff Report", icon: ChartColumn, exact: true, module: "reports" },
   { to: "/admin/audit-logs", label: "Audit Logs", icon: History, exact: true, module: "audit_logs" },
+  {
+  to: "/admin/promotions",
+  label: "Promotions",
+  icon: Tag,
+  exact: true,
+  module: "promotions"
+},
   { to: "/admin/admins", label: "Admin Management", icon: ShieldCheck, exact: true, module: "admin_management", masterOnly: true },
 ];
 
@@ -766,6 +922,27 @@ export default function Navbar({ admin = false }) {
 
     return () => { mounted = false; };
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const onKey = (event) => { if (event.key === "Escape") setMobileMenuOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    const query = window.matchMedia?.("(min-width: 1151px)");
+    if (!query) return undefined;
+    const onChange = (event) => { if (event.matches) setMobileMenuOpen(false); };
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!admin) return undefined;
+    document.body.classList.add("has-admin-sidebar");
+    return () => document.body.classList.remove("has-admin-sidebar");
+  }, [admin]);
 
   const notificationRef = useRef(null);
 
@@ -883,6 +1060,7 @@ export default function Navbar({ admin = false }) {
   });
 
   return (
+    <>
     <header className={`navbar ${admin ? "navbar-admin" : ""}`}>
       <style>{css}</style>
 
@@ -934,10 +1112,10 @@ export default function Navbar({ admin = false }) {
           {admin ? (
             <>
               <span className="nav-link" title="Signed-in administrator">{adminAccess?.username || "Admin"} · {adminAccess?.role === "master" ? "Master Admin" : "Normal Admin"}</span>
-              <Link to="/" className="nav-link">
+              <Link to="/" className="nav-link admin-header-link">
                 <ShoppingBag size={17} /> View Website
               </Link>
-              <button type="button" className="nav-link nav-button" onClick={handleAdminLogout}>
+              <button type="button" className="nav-link nav-button admin-header-link" onClick={handleAdminLogout}>
                 <LogOut size={17} /> Logout
               </button>
             </>
@@ -1006,6 +1184,19 @@ export default function Navbar({ admin = false }) {
             </>
           )}
         </div>
+
+        {/* MOBILE CART SHORTCUT (customer only) */}
+        {!admin && (
+          <Link
+            to="/cart"
+            className={`mobile-cart-toggle ${isActive("/cart") ? "active" : ""}`}
+            aria-label={`Shopping cart, ${cartCount} items`}
+            onClick={closeMobileMenu}
+          >
+            <ShoppingCart size={20} />
+            <span className="cart-count" key={cartCount}>{cartCount}</span>
+          </Link>
+        )}
 
         {/* MOBILE MENU BUTTON */}
         <button
@@ -1133,10 +1324,10 @@ export default function Navbar({ admin = false }) {
           <Link to="/products" onClick={closeMobileMenu}>All Products</Link>
 
           <Link to="/products?category=Printers" onClick={closeMobileMenu}>All Printers</Link>
-          <Link to="/products?category=Printers&technology=laser" onClick={closeMobileMenu}>Laser Printers</Link>
+          <Link className="sub" to="/products?category=Printers&technology=laser" onClick={closeMobileMenu}>Laser Printers</Link>
           
-          <Link to="/products?category=Printers&technology=barcode" onClick={closeMobileMenu}>Barcode Printers</Link>
-          <Link to="/products?category=Printers&functionType=multi" onClick={closeMobileMenu}>Multifunction Printers</Link>
+          <Link className="sub" to="/products?category=Printers&technology=barcode" onClick={closeMobileMenu}>Barcode Printers</Link>
+          <Link className="sub" to="/products?category=Printers&functionType=multi" onClick={closeMobileMenu}>Multifunction Printers</Link>
           <Link to="/products?category=Toner%20Cartridges" onClick={closeMobileMenu}>Toner Cartridges</Link>
           <Link to="/products?category=Drum%20Units" onClick={closeMobileMenu}>Drum Units</Link>
           <Link to="/products?category=Printer%20Parts" onClick={closeMobileMenu}>Printer Parts</Link>
@@ -1153,7 +1344,8 @@ export default function Navbar({ admin = false }) {
           <Link to="/contact" onClick={closeMobileMenu}>Support</Link>
 
           <Link to="/cart" onClick={closeMobileMenu}>
-            Shopping Cart ({cartCount})
+            <ShoppingCart size={16} /> Shopping Cart
+            <span className="mobile-menu-cart-count">{cartCount}</span>
           </Link>
 
           {loggedIn ? (
@@ -1185,5 +1377,28 @@ export default function Navbar({ admin = false }) {
         </div>
       )}
     </header>
+
+    {/* ADMIN SIDEBAR: desktop only (rendered outside the header so it can be fixed) */}
+    {admin && (
+      <aside className="admin-sidebar" aria-label="Admin sidebar">
+        <Link to="/admin/dashboard" className="brand">
+          <img src="/Vlogo.png" alt="Vibrant Infotech" className="brand-logo" />
+          <span className="brand-name">Vibrant<span>Infotech</span></span>
+        </Link>
+
+        <div className="admin-sidebar-label">Menu</div>
+        <nav className="admin-sidebar-nav" aria-label="Admin">{adminLinks}</nav>
+
+        <div className="admin-sidebar-foot">
+          <div className="admin-sidebar-user">
+            <strong>{adminAccess?.username || "Admin"}</strong>
+            {adminAccess?.role === "master" ? "Master Admin" : "Normal Admin"}
+          </div>
+          <Link to="/"><ShoppingBag size={17} /> View Website</Link>
+          <button type="button" onClick={handleAdminLogout}><LogOut size={17} /> Logout</button>
+        </div>
+      </aside>
+    )}
+    </>
   );
 }
